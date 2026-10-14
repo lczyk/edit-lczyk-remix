@@ -16,7 +16,7 @@ use stdext::arena::scratch_arena;
 
 use super::cli::{Cli, ColorMode, LineRange, PagingMode, prog_name, resolve_use_color};
 use super::detect::head_bytes;
-use super::listing::Row;
+use super::listing::{self, Row};
 use super::route::SourceSpec;
 use super::source::{Content, Load, Snapshot, Source};
 use super::{gutter_view, theme};
@@ -247,6 +247,9 @@ pub(crate) fn run(sources: &[SourceSpec], cli: &Cli, line_range: Option<LineRang
         _ => pager_path.is_some() || resolve_use_color(cli.color, stdout_is_tty),
     };
 
+    // Tree branches follow the gutter: box drawing with colour, ascii without.
+    let listing = listing::Opts { plain, depth: cli.tree.map(|t| t.0), ascii: !use_color };
+
     let mut pager_child: Option<std::process::Child> = None;
     let mut sink: Box<dyn Write> = match pager_path.as_deref() {
         Some(path) => match open_pager_sink(path, cli.wrap.resolve()) {
@@ -270,7 +273,7 @@ pub(crate) fn run(sources: &[SourceSpec], cli: &Cli, line_range: Option<LineRang
         if sink_closed {
             break;
         }
-        let mut source = Source::new(spec.clone(), plain);
+        let mut source = Source::new(spec.clone(), listing);
         let (content, failure) = match source.load() {
             Ok(Load::New(Snapshot { content, failure })) => (Some(content), failure),
             Ok(Load::Unchanged(failure)) => (None, failure),

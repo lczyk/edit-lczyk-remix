@@ -61,7 +61,8 @@ fn run_viewer(spec: SourceSpec, watch: Option<Duration>, cli: &Cli) -> ExitCode 
         SourceSpec::File(_) | SourceSpec::Stdin => Duration::ZERO,
     };
     let watch = watch.map(|w| w.max(floor));
-    let source = source::Source::new(spec, false);
+    let listing = listing::Opts { plain: false, depth: cli.tree.map(|t| t.0), ascii: false };
+    let source = source::Source::new(spec, listing);
     let use_color = resolve_use_color(cli.color, true);
     match views::run_snapshot(source, lang, cli.number, use_color, cli.wrap.resolve(), watch) {
         Ok(()) => ExitCode::from(0),

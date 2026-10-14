@@ -63,6 +63,11 @@ pub(crate) struct Cli {
     #[argh(option, short = 'w')]
     pub(crate) watch: Option<PollInterval>,
 
+    /// list a directory as a tree, DEPTH levels deep (`-T 2`; bare `-T` is
+    /// every level). `.git` and git-ignored directories are not entered.
+    #[argh(option, short = 'T')]
+    pub(crate) tree: Option<TreeDepth>,
+
     /// run a command and show its stdout instead of reading files. the
     /// positional arguments are the command, so put `--` before it:
     /// `eat -x -- git diff main..HEAD`
@@ -247,6 +252,29 @@ impl argh::FromArgValue for PollInterval {
     }
 }
 
+/// `-T`'s depth: a positive count of levels, or `all`, which bare `-T`
+/// is rewritten to.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct TreeDepth(pub(crate) usize);
+
+impl TreeDepth {
+    pub(crate) fn parse(value: &str) -> Result<Self, String> {
+        if value == "all" {
+            return Ok(TreeDepth(usize::MAX));
+        }
+        match value.parse::<usize>() {
+            Ok(n) if n > 0 => Ok(TreeDepth(n)),
+            _ => Err(format!("invalid depth: {value} (expected a positive number or all)")),
+        }
+    }
+}
+
+impl argh::FromArgValue for TreeDepth {
+    fn from_arg_value(value: &str) -> Result<Self, String> {
+        Self::parse(value)
+    }
+}
+
 pub(crate) struct LineRange {
     pub(crate) start: Option<usize>,
     pub(crate) end: Option<usize>,
@@ -281,7 +309,7 @@ pub(crate) fn print_short_help(via_eat_flag: bool) -> ExitCode {
     let name = prog_name();
     let eat_flag = if via_eat_flag { " --eat" } else { "" };
     eprintln!(
-        "usage: {name}{eat_flag} [-l <lang>] [-p] [-n] [-L] [--line-range <RANGE>] [--color <WHEN>] [--paging <WHEN>] [--wrap <WHEN>] [-w [<DUR>]] [-x] [--version] [FILES...]"
+        "usage: {name}{eat_flag} [-l <lang>] [-p] [-n] [-L] [--line-range <RANGE>] [--color <WHEN>] [--paging <WHEN>] [--wrap <WHEN>] [-w [<DUR>]] [-T [<DEPTH>]] [-x] [--version] [FILES...]"
     );
     eprintln!("try `{name}{eat_flag} --help` for more details.");
     ExitCode::from(0)
@@ -439,6 +467,16 @@ fn rewrite_argv(argv: &[String], via_eat_flag: bool, watch_default: &str) -> Vec
                 rewritten.push(watch_default.to_string());
                 i += 1;
             }
+        } else if a == "-T" || a == "--tree" {
+            rewritten.push(a.clone());
+            let next = argv.get(i + 1);
+            if next.is_some_and(|n| TreeDepth::parse(n).is_ok()) {
+                rewritten.push(next.unwrap().clone());
+                i += 2;
+            } else {
+                rewritten.push("all".to_string());
+                i += 1;
+            }
         } else if let Some((flag, value)) = split_attached_value(a) {
             rewritten.push(flag);
             rewritten.push(value.to_string());
@@ -452,8 +490,9 @@ fn rewrite_argv(argv: &[String], via_eat_flag: bool, watch_default: &str) -> Vec
 }
 
 /// Every option of [`Cli`] that takes a value, as (short, long).
-const VALUE_OPTIONS: [(Option<char>, &str); 7] = [
+const VALUE_OPTIONS: [(Option<char>, &str); 8] = [
     (Some('l'), "language"),
+    (Some('T'), "tree"),
     (None, "line-range"),
     (None, "color"),
     (None, "paging"),
@@ -579,6 +618,19 @@ mod tests {
         assert!(!asks_for_help(&argv(&["eat", "--", "-h"])));
         let cli = parse_argv(&argv(&["eat", "-x", "--", "ls", "--help"]), false, "1000ms").unwrap();
         assert_eq!(cli.files, argv(&["ls", "--help"]));
+    }
+
+    #[test]
+    fn rewrite_gives_bare_tree_every_level() {
+        assert_eq!(rewrite(&["eat", "-T", "src"]), argv(&["eat", "-T", "all", "src"]));
+        assert_eq!(rewrite(&["eat", "-T", "2", "src"]), argv(&["eat", "-T", "2", "src"]));
+        assert_eq!(rewrite(&["eat", "-T2", "src"]), argv(&["eat", "-T", "2", "src"]));
+        assert_eq!(rewrite(&["eat", "--tree=3"]), argv(&["eat", "--tree", "3"]));
+        let cli = parse_argv(&argv(&["eat", "-T", "."]), false, "1000ms").unwrap();
+        assert_eq!(cli.tree, Some(TreeDepth(usize::MAX)));
+        assert_eq!(cli.files, argv(&["."]));
+        assert!(TreeDepth::parse("0").is_err());
+        assert!(TreeDepth::parse("x").is_err());
     }
 
     #[test]

@@ -44,7 +44,7 @@ enum Kind {
     },
     Dir {
         path: PathBuf,
-        plain: bool,
+        opts: listing::Opts,
         /// The previous listing, so the same rows again are `Unchanged`.
         last: Option<Vec<Row>>,
     },
@@ -116,13 +116,13 @@ impl Content {
 }
 
 impl Source {
-    /// `plain` is the listing's names-only form; nothing else reads it.
-    pub(crate) fn new(spec: SourceSpec, plain: bool) -> Source {
+    /// `listing` is how a directory is listed; nothing else reads it.
+    pub(crate) fn new(spec: SourceSpec, listing: listing::Opts) -> Source {
         let kind = match spec {
             SourceSpec::File(path) => Kind::File { path, stat: None },
             SourceSpec::Stdin => Kind::Stdin,
             SourceSpec::Command(argv) => Kind::Command { argv, last: None, run: None },
-            SourceSpec::Dir(path) => Kind::Dir { path, plain, last: None },
+            SourceSpec::Dir(path) => Kind::Dir { path, opts: listing, last: None },
         };
         Source { kind, ready: None }
     }
@@ -241,8 +241,8 @@ impl Source {
             Kind::Stdin => {
                 Content::Reader { reader: Box::new(io::stdin().lock()), size_hint: None }
             }
-            Kind::Dir { path, plain, last } => {
-                let rows = listing::render(path, *plain).map_err(|e| e.to_string())?;
+            Kind::Dir { path, opts, last } => {
+                let rows = listing::render(path, *opts).map_err(|e| e.to_string())?;
                 if last.as_ref() == Some(&rows) {
                     return Ok(Load::Unchanged(None));
                 }
@@ -282,7 +282,7 @@ mod tests {
     }
 
     fn command(parts: &[&str]) -> Source {
-        Source::new(SourceSpec::Command(argv(parts)), false)
+        Source::new(SourceSpec::Command(argv(parts)), listing::Opts::default())
     }
 
     fn bytes(load: Result<Load, String>) -> Vec<u8> {
@@ -299,7 +299,7 @@ mod tests {
         std::fs::create_dir_all(&dir).unwrap();
         let path = dir.join("f.txt");
         std::fs::write(&path, "one\ntwo\n").unwrap();
-        let mut source = Source::new(SourceSpec::File(path.clone()), false);
+        let mut source = Source::new(SourceSpec::File(path.clone()), listing::Opts::default());
         assert_eq!(source.path(), Some(path.as_path()));
         assert_eq!(source.label(), path.display().to_string());
         assert_eq!(source.probe(), Probe::Changed, "never loaded, so anything is news");
@@ -322,7 +322,10 @@ mod tests {
 
     #[test]
     fn a_synchronous_source_lands_on_the_poll_after_start() {
-        let mut source = Source::new(SourceSpec::File(PathBuf::from("/nonexistent/x")), false);
+        let mut source = Source::new(
+            SourceSpec::File(PathBuf::from("/nonexistent/x")),
+            listing::Opts::default(),
+        );
         assert!(source.poll().is_none(), "nothing started yet");
         source.start().unwrap();
         assert!(!source.is_running());
@@ -404,7 +407,8 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(dir.join("sub")).unwrap();
         std::fs::write(dir.join("a.rs"), "").unwrap();
-        let mut source = Source::new(SourceSpec::Dir(dir.clone()), true);
+        let plain = listing::Opts { plain: true, depth: None, ascii: false };
+        let mut source = Source::new(SourceSpec::Dir(dir.clone()), plain);
         assert_eq!(source.probe(), Probe::Unknown, "a listing has to be made to compare");
         let Ok(Load::New(snap)) = source.load() else { panic!("a readable dir loads") };
         assert_eq!(snap.content.lines().unwrap(), ["sub/", "a.rs"]);

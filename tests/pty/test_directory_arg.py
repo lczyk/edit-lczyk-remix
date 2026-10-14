@@ -91,6 +91,31 @@ def eat_collapses_a_chain_of_sole_subdirectories():
 
 
 @test
+def eat_tree_lists_each_directory_under_its_row():
+    with tempfile.TemporaryDirectory() as tmp:
+        _eat_fixture(tmp)
+        os.makedirs(os.path.join(tmp, "sub", "deep"))
+        with open(os.path.join(tmp, "sub", "deep", "x.rs"), "w") as f:
+            f.write("")
+        # outside a repo nothing is pruned; -p keeps the branches, since
+        # they are the tree, and off a tty they are ascii like the gutter.
+        rc, out = _run_cli(["--eat", "-p", "-T", tmp])
+        expect(rc == 0, f"expected success, got {rc}: {out!r}")
+        expect(out == b"|-- sub/deep/\n|   `-- x.rs\n|-- .dotfile\n`-- main.rs\n",
+               f"unexpected tree: {out!r}")
+        rc, out = _run_cli(["--eat", "-p", "-T", "1", tmp])
+        expect(out == b"sub/deep/\n.dotfile\nmain.rs\n", f"one level is the flat listing: {out!r}")
+        rc, out = _run_cli(["--eat", "--color", "never", "-T2", tmp])
+        expect(out == b"   - |-- sub/deep/\n   0 |   `-- x.rs\n   3 |-- .dotfile\n1.2k `-- main.rs\n",
+               f"unexpected tree: {out!r}")
+        rc, out = _run_cli(["--eat", "--color", "always", "-p", "--tree=1", tmp])
+        expect(out == b"sub/deep/\n.dotfile\nmain.rs\n", f"a one-level tree has no branches: {out!r}")
+        rc, out = _run_cli(["--eat", "--color", "always", "-p", "-T", tmp])
+        expect(out.startswith("\u251c\u2500\u2500 sub/deep/\n\u2502   \u2514".encode()),
+               f"colour draws box branches: {out!r}")
+
+
+@test
 def eat_lists_a_directory_among_files():
     with tempfile.TemporaryDirectory() as tmp:
         _eat_fixture(tmp)

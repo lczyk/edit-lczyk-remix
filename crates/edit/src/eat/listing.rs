@@ -8,6 +8,10 @@
 //! drive the terminal. A directory whose only entry is another directory
 //! is shown with it, `foo/bar/`, down to the first that isn't.
 //!
+//! With a depth ([`Opts::depth`]) the listing is a tree: each directory's
+//! entries follow it, indented under branch glyphs in the name column,
+//! `.git` and git-ignored directories shown but not entered.
+//!
 //! A row is text plus the spans to colour it ([`Row`]); the sink decides
 //! whether that becomes sgr ([`Row::ansi`]) or framebuffer attributes.
 
@@ -52,6 +56,18 @@ const DIM: Style = Style { color: None, bold: false, dim: true };
 const DIR: Style = Style { color: Some(Ansi16::Blue), bold: true, dim: false };
 const SYMLINK: Style = Style { color: Some(Ansi16::Cyan), bold: false, dim: false };
 
+/// How to list.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub(crate) struct Opts {
+    /// Names only: no size, no git column.
+    pub(crate) plain: bool,
+    /// `Some(n)`: a tree `n` levels deep (`usize::MAX` for all of them);
+    /// `None`: the flat listing of the directory itself.
+    pub(crate) depth: Option<usize>,
+    /// Ascii branch glyphs, as the gutter does without colour.
+    pub(crate) ascii: bool,
+}
+
 impl Style {
     fn color(color: Ansi16) -> Style {
         Style { color: Some(color), bold: false, dim: false }
@@ -85,6 +101,7 @@ impl Row {
         self.text.push_str(text);
         if let Some(style) = style
             && style != Style::default()
+            && !text.is_empty()
         {
             self.spans.push(Span { range: start..self.text.len(), style });
         }
@@ -130,6 +147,13 @@ struct Entry {
     size: u64,
     /// The sole-subdirectory chain below a real directory, shown with it.
     chain: Vec<String>,
+    /// The path of the directory this entry sits in, below the listed
+    /// one, `/`-joined and empty at the top; set by the walk.
+    parent: String,
+    /// Tree position: how deep, and for this entry and each ancestor
+    /// whether it is the last of its siblings (which draws the branch).
+    depth: usize,
+    last: Vec<bool>,
 }
 
 impl Entry {
@@ -138,14 +162,45 @@ impl Entry {
         self.is_dir && self.link_target.is_none()
     }
 
-    /// The entry's path below the listed dir, `/`-joined, unescaped.
+    /// The entry's own path below the listed dir, `/`-joined, unescaped:
+    /// where a git status at or below it is charged to this row.
+    fn anchor(&self) -> String {
+        if self.parent.is_empty() {
+            self.name.clone()
+        } else {
+            format!("{}/{}", self.parent, self.name)
+        }
+    }
+
+    /// The entry's path with its chain, below the listed dir, unescaped:
+    /// what a git-ignored directory at or above it covers.
     fn rel_path(&self) -> String {
-        let mut path = self.name.clone();
+        let mut path = self.anchor();
         for seg in &self.chain {
             path.push('/');
             path.push_str(seg);
         }
         path
+    }
+
+    /// The branch glyphs before the name: one column per level, a bar
+    /// where an ancestor has siblings still to come, a tee or a corner
+    /// for the entry itself.
+    fn branches(&self, ascii: bool) -> String {
+        let mut out = String::new();
+        for (i, &last) in self.last.iter().enumerate() {
+            let tail = i + 1 == self.last.len();
+            out.push_str(match (tail, last, ascii) {
+                (false, false, false) => "\u{2502}   ",
+                (false, false, true) => "|   ",
+                (false, true, _) => "    ",
+                (true, false, false) => "\u{251c}\u{2500}\u{2500} ",
+                (true, false, true) => "|-- ",
+                (true, true, false) => "\u{2514}\u{2500}\u{2500} ",
+                (true, true, true) => "`-- ",
+            });
+        }
+        out
     }
 
     fn shown_name(&self) -> String {
@@ -161,18 +216,31 @@ impl Entry {
     }
 }
 
-/// Render the listing of `dir`, one row per entry. `plain` drops
-/// everything but the names.
-pub(crate) fn render(dir: &Path, plain: bool) -> io::Result<Vec<Row>> {
-    let mut entries = read_entries(dir)?;
-    sort_entries(&mut entries);
+/// Render the listing of `dir`, one row per entry.
+pub(crate) fn render(dir: &Path, opts: Opts) -> io::Result<Vec<Row>> {
+    // The status covers the whole subtree, so it is fetched once and also
+    // tells the walk which directories not to enter.
+    let git = if opts.plain { None } else { gutter::git::dir_status(dir).ok() };
+    let ignored: Vec<&str> = git
+        .iter()
+        .flatten()
+        .filter(|(xy, _)| xy == b"!!")
+        .map(|(_, rel)| rel.trim_end_matches('/'))
+        .collect();
 
-    if plain {
-        return Ok(entries.iter().map(|e| Row::plain(e.shown_name())).collect());
+    let mut entries = Vec::new();
+    walk(dir, "", &mut Vec::new(), opts.depth.unwrap_or(1), &ignored, &mut entries)?;
+
+    if opts.plain {
+        return Ok(entries
+            .iter()
+            .map(|e| Row::plain(e.branches(opts.ascii) + &e.shown_name()))
+            .collect());
     }
 
-    let git = gutter::git::dir_status(dir).ok().map(|status| {
-        let paths: Vec<String> = entries.iter().map(Entry::rel_path).collect();
+    let git = git.map(|status| {
+        let paths: Vec<(String, String)> =
+            entries.iter().map(|e| (e.anchor(), e.rel_path())).collect();
         git_columns(&paths, &status)
     });
 
@@ -193,11 +261,50 @@ pub(crate) fn render(dir: &Path, plain: bool) -> io::Result<Vec<Row>> {
                 }
                 row.push(" ", None);
             }
+            row.push(&e.branches(opts.ascii), Some(DIM));
             push_name(&mut row, dir, e);
             row
         })
         .collect();
     Ok(rows)
+}
+
+/// The entries of `dir` (at `parent` below the listed directory), sorted,
+/// each followed by its own entries while `levels` allows. `last` is the
+/// tree position being built; a tree of one level has no branches at all.
+fn walk(
+    dir: &Path,
+    parent: &str,
+    last: &mut Vec<bool>,
+    levels: usize,
+    ignored: &[&str],
+    out: &mut Vec<Entry>,
+) -> io::Result<()> {
+    let mut entries = read_entries(dir)?;
+    sort_entries(&mut entries);
+    let count = entries.len();
+    for (i, mut e) in entries.into_iter().enumerate() {
+        e.parent = parent.to_string();
+        e.depth = last.len();
+        if levels > 1 || !last.is_empty() {
+            last.push(i + 1 == count);
+            e.last = last.clone();
+        }
+        let enter = levels > 1 && e.is_real_dir() && e.name != ".git" && {
+            let rel = e.rel_path();
+            !ignored.iter().any(|ign| covers(ign, &rel))
+        };
+        let (sub, sub_parent) = (dir.join(&e.name).join(e.chain.join("/")), e.rel_path());
+        out.push(e);
+        if enter {
+            // An unreadable subdirectory ends its branch, not the listing.
+            let _ = walk(&sub, &sub_parent, last, levels - 1, ignored, out);
+        }
+        if !last.is_empty() {
+            last.pop();
+        }
+    }
+    Ok(())
 }
 
 fn read_entries(dir: &Path) -> io::Result<Vec<Entry>> {
@@ -230,6 +337,9 @@ fn read_entry(dirent: io::Result<fs::DirEntry>) -> io::Result<Entry> {
         link_target,
         size: meta.len(),
         chain,
+        parent: String::new(),
+        depth: 0,
+        last: Vec::new(),
     })
 }
 
@@ -340,16 +450,22 @@ fn human_size(bytes: u64) -> String {
     unreachable!("u64 tops out at 18E")
 }
 
-/// The two-column status shown for each of `paths` (an entry plus its
-/// collapsed chain, `/`-joined), eza-style: staged, then unstaged, `-` for
-/// unchanged. A directory shows the most notable status among its
-/// contents; ignored files deeper down don't count, so only a row whose
-/// path is itself ignored, or sits in an ignored directory, shows as one.
-fn git_columns(paths: &[String], status: &[([u8; 2], String)]) -> Vec<[char; 2]> {
+/// The two-column status shown for each row, eza-style: staged, then
+/// unstaged, `-` for unchanged. Each row is its anchor (the entry's own
+/// path) and its full path (with the collapsed chain). A directory shows
+/// the most notable status among its contents, so a change is charged to
+/// every row whose anchor is at or above it; an ignored path marks only
+/// the rows at or below it, so ignored files deeper down don't count.
+fn git_columns(paths: &[(String, String)], status: &[([u8; 2], String)]) -> Vec<[char; 2]> {
     fn head(p: &str) -> &str {
         p.split_once('/').map_or(p, |(h, _)| h)
     }
-    let index: HashMap<&str, usize> = paths.iter().enumerate().map(|(i, p)| (head(p), i)).collect();
+    // Candidates by first segment: a status entry can only touch rows
+    // that share its top-level name.
+    let mut index: HashMap<&str, Vec<usize>> = HashMap::new();
+    for (i, (anchor, _)) in paths.iter().enumerate() {
+        index.entry(head(anchor)).or_default().push(i);
+    }
     let mut cols = vec![['-', '-']; paths.len()];
     for (xy, rel) in status {
         let shown = display_status(*xy);
@@ -357,11 +473,15 @@ fn git_columns(paths: &[String], status: &[([u8; 2], String)]) -> Vec<[char; 2]>
             cols.iter_mut().for_each(|c| merge(c, shown));
             continue;
         }
-        let Some(&i) = index.get(head(rel)) else { continue };
-        if xy == b"!!" && !covers(rel.trim_end_matches('/'), &paths[i]) {
-            continue;
+        let Some(rows) = index.get(head(rel)) else { continue };
+        let rel = rel.trim_end_matches('/');
+        for &i in rows {
+            let (anchor, full) = &paths[i];
+            let hit = if xy == b"!!" { covers(rel, full) } else { covers(anchor, rel) };
+            if hit {
+                merge(&mut cols[i], shown);
+            }
         }
-        merge(&mut cols[i], shown);
     }
     cols
 }
@@ -484,8 +604,9 @@ mod tests {
         assert_eq!(row.text, "   - src/");
         assert_eq!(row.ansi(true), "\x1b[2m   -\x1b[m \x1b[1;34msrc/\x1b[m");
         assert_eq!(row.ansi(false), "   - src/");
-        // A default style is no span at all.
+        // A default style is no span at all, and neither is empty text.
         row.push("x", Some(Style::default()));
+        row.push("", Some(DIM));
         assert_eq!(row.spans.len(), 2);
         // Pinned, the dim placeholder paints plain and the dir keeps bold blue.
         let pinned = row.pinned();
@@ -497,7 +618,19 @@ mod tests {
     }
 
     fn texts(dir: &Path, plain: bool) -> Vec<String> {
-        render(dir, plain).unwrap().into_iter().map(|r| r.text).collect()
+        render(dir, Opts { plain, depth: None, ascii: false })
+            .unwrap()
+            .into_iter()
+            .map(|r| r.text)
+            .collect()
+    }
+
+    fn tree(dir: &Path, depth: usize) -> Vec<String> {
+        render(dir, Opts { plain: true, depth: Some(depth), ascii: true })
+            .unwrap()
+            .into_iter()
+            .map(|r| r.text)
+            .collect()
     }
 
     #[test]
@@ -535,8 +668,11 @@ mod tests {
         let dir = scratch_dir("controls");
         fs::write(dir.join("evil\x1b]0;title\x07.txt"), "").unwrap();
         for plain in [true, false] {
-            let rows: Vec<String> =
-                render(&dir, plain).unwrap().iter().map(|r| r.ansi(true)).collect();
+            let rows: Vec<String> = render(&dir, Opts { plain, depth: None, ascii: false })
+                .unwrap()
+                .iter()
+                .map(|r| r.ansi(true))
+                .collect();
             assert!(rows[0].contains("evil\\u{1b}]0;title\\u{7}.txt"), "{rows:?}");
             assert!(!rows[0].contains('\x07'), "{rows:?}");
         }
@@ -583,8 +719,88 @@ mod tests {
         assert_eq!(git_columns(&paths(&["a", "b"]), &st), [['-', 'I'], ['-', 'I']]);
     }
 
-    fn paths(names: &[&str]) -> Vec<String> {
-        names.iter().map(|n| n.to_string()).collect()
+    /// Flat rows: a name's anchor is its first segment, its path the whole.
+    fn paths(names: &[&str]) -> Vec<(String, String)> {
+        names
+            .iter()
+            .map(|n| (n.split_once('/').map_or(*n, |(h, _)| h).to_string(), n.to_string()))
+            .collect()
+    }
+
+    #[test]
+    fn a_tree_lists_each_directory_under_its_row_with_branches() {
+        let dir = scratch_dir("tree");
+        fs::create_dir_all(dir.join("src/inner")).unwrap();
+        fs::write(dir.join("src/inner/deep.rs"), "").unwrap();
+        fs::write(dir.join("src/lib.rs"), "").unwrap();
+        fs::write(dir.join("src/main.rs"), "").unwrap();
+        fs::create_dir_all(dir.join(".git/objects")).unwrap();
+        fs::write(dir.join(".git/HEAD"), "").unwrap();
+        fs::create_dir_all(dir.join("one/two")).unwrap();
+        fs::write(dir.join("one/two/x.txt"), "").unwrap();
+        fs::write(dir.join("Cargo.toml"), "").unwrap();
+        // one level is the flat listing with no branches at all.
+        assert_eq!(tree(&dir, 1), [".git/", "one/two/", "src/", "Cargo.toml"]);
+        assert_eq!(
+            tree(&dir, usize::MAX),
+            [
+                "|-- .git/",
+                "|-- one/two/",
+                "|   `-- x.txt",
+                "|-- src/",
+                "|   |-- inner/",
+                "|   |   `-- deep.rs",
+                "|   |-- lib.rs",
+                "|   `-- main.rs",
+                "`-- Cargo.toml",
+            ]
+        );
+        // two levels stop under src; the chain counts as one row.
+        assert_eq!(
+            tree(&dir, 2),
+            [
+                "|-- .git/",
+                "|-- one/two/",
+                "|   `-- x.txt",
+                "|-- src/",
+                "|   |-- inner/",
+                "|   |-- lib.rs",
+                "|   `-- main.rs",
+                "`-- Cargo.toml"
+            ]
+        );
+        let unicode = Opts { plain: true, depth: Some(2), ascii: false };
+        let rows: Vec<String> =
+            render(&dir, unicode).unwrap().into_iter().map(|r| r.text).collect();
+        assert_eq!(rows[0], "\u{251c}\u{2500}\u{2500} .git/");
+        assert_eq!(rows[2], "\u{2502}   \u{2514}\u{2500}\u{2500} x.txt");
+        // the full row keeps the columns in front of the branches.
+        let full = render(&dir, Opts { plain: false, ..unicode }).unwrap();
+        assert_eq!(full[2].text, "   0 \u{2502}   \u{2514}\u{2500}\u{2500} x.txt");
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn a_nested_change_is_charged_to_the_row_and_every_directory_above_it() {
+        let st =
+            vec![(*b" M", "src/inner/deep.rs".to_string()), (*b"??", "docs/new.md".to_string())];
+        let rows = vec![
+            ("src".to_string(), "src".to_string()),
+            ("src/inner".to_string(), "src/inner".to_string()),
+            ("src/inner/deep.rs".to_string(), "src/inner/deep.rs".to_string()),
+            ("src/lib.rs".to_string(), "src/lib.rs".to_string()),
+            ("docs".to_string(), "docs".to_string()),
+        ];
+        let cols = git_columns(&rows, &st);
+        assert_eq!(cols, [['-', 'M'], ['-', 'M'], ['-', 'M'], ['-', '-'], ['-', 'N']]);
+        // an ignored directory marks the rows inside it, not its parent.
+        let st = vec![(*b"!!", "src/target/".to_string())];
+        let rows = vec![
+            ("src".to_string(), "src".to_string()),
+            ("src/target".to_string(), "src/target".to_string()),
+            ("src/target/x.o".to_string(), "src/target/x.o".to_string()),
+        ];
+        assert_eq!(git_columns(&rows, &st), [['-', '-'], ['-', 'I'], ['-', 'I']]);
     }
 
     #[test]
@@ -637,7 +853,7 @@ mod tests {
         let dir = scratch_dir("chain-perm");
         fs::create_dir_all(dir.join("p/q/r")).unwrap();
         fs::set_permissions(dir.join("p/q"), fs::Permissions::from_mode(0o000)).unwrap();
-        let rows = render(&dir, true);
+        let rows = render(&dir, Opts { plain: true, depth: None, ascii: false });
         fs::set_permissions(dir.join("p/q"), fs::Permissions::from_mode(0o755)).unwrap();
         // Root reads through a 000 dir, so the chain may run on to r.
         let rows = rows.unwrap();
