@@ -45,6 +45,7 @@ than blocking on stdin. With piped stdin and no arguments, it reads stdin. Use
     --wrap <WHEN>       auto (default) | always | never -- never chops instead
 -x, --exec              the positionals are a command; show its stdout
 -w, --watch [<DUR>]     live view: load the source again whenever it changes
+-T, --tree [<DEPTH>]    list a directory as a tree, DEPTH levels deep (all by default)
 -L, --list-languages    print known languages (pretty | plain | json)
     --version
 ```
@@ -183,7 +184,8 @@ reach the program.
 A directory argument is listed where a file's contents would go -- via the
 ansi stream, so on a tty a lone `eat DIR` goes to the pager rather than the
 viewer, unless it is live (`-w DIR`, see [Live mode](#live-mode)), where the
-viewer shows the same rows in the same colours:
+viewer shows the same rows in the same colours. `-T` makes it a tree (see
+[Trees](#trees)):
 
 ```
    - -M src/
@@ -217,6 +219,35 @@ viewer shows the same rows in the same colours:
 
 `--plain` lists names only, with a trailing `/` on directories. `-n` and
 `--line-range` apply to the rows as they would to lines.
+
+### Trees
+
+`-T` lists each directory's entries under its row, `eza -T` style, with the
+same columns and the branches drawn in the name column (shown here as a pipe
+sees them; a terminal gets box drawing):
+
+```
+   - -M |-- src/
+ 1.2k -M |   |-- main.rs
+  340 -N |   `-- new.rs
+   - -I |-- target/
+ 1.2k -- `-- Cargo.toml
+```
+
+- Bare `-T` goes all the way down; `-T 2` (or `-T2`, `--tree=2`) stops after
+  two levels, and `-T 1` is the flat listing.
+- `.git` and directories git ignores are shown but not entered, so
+  `target/` and `node_modules/` stay one row. Outside a repository nothing
+  is pruned. Symlinks are never followed.
+- A collapsed chain (`foo/bar/baz/`) is one row, and its entries follow it.
+- The git column still sums up: a directory shows the most notable status
+  anywhere below it, down to the leaves, whether or not they are listed.
+- `--plain` keeps the branches, since without them a tree is a list of
+  names with no shape. Like the gutter, they are box drawing with colour
+  and `|--`, `` `-- ``, `|` without (`--color never`, a pipe).
+
+`-w -T DIR` watches the tree like a flat listing: the whole tree is listed
+again every interval and reloaded when it differs.
 
 ## Multi-file output
 
