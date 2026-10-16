@@ -40,13 +40,15 @@
 # D4:  WHILE exec mode is not set, THE SYSTEM SHALL take the viewer only for a
 #      single positional that is not `-`; for a directory, only while watch
 #      is set.
+# D5:  WHILE exec mode is not set, WHEN there are no positionals on a tty,
+#      THE SYSTEM SHALL list the working directory, as if given `DIR`.
 
 ALPHABET = ['-w', '2s', '-x', '-n', '--', '-', 'FILE', 'DIR', '-q']
 MAX_TOKENS = 4
 DEFAULT_MS = 1000
 
 Mode = enum('OPTS', 'POS')
-Outcome = enum('NONE', 'VIEWER_FILE', 'VIEWER_DIR', 'VIEWER_CMD', 'STREAM', 'HELP', 'USAGE', 'REJECTED')
+Outcome = enum('NONE', 'VIEWER_FILE', 'VIEWER_DIR', 'VIEWER_CMD', 'STREAM', 'USAGE', 'REJECTED')
 
 action Init:
     tty = oneof [False, True]
@@ -123,16 +125,17 @@ atomic func dispatch():
         else:
             outcome = Outcome.STREAM
         return
-    one = len(files) == 1 and files[0] != '-'
-    one_dir = one and files[0] == 'DIR'
+    args = files
+    if tty and len(files) == 0:
+        args = ['DIR']                         # D5
+    one = len(args) == 1 and args[0] != '-'
+    one_dir = one and args[0] == 'DIR'
     if tty and one and not one_dir:
         outcome = Outcome.VIEWER_FILE
     elif tty and one_dir and watch != None:
         outcome = Outcome.VIEWER_DIR             # D4
     elif watch != None:
         outcome = Outcome.USAGE                # D2
-    elif tty and len(files) == 0:
-        outcome = Outcome.HELP
     else:
         outcome = Outcome.STREAM
 
@@ -176,7 +179,7 @@ always assertion StdinNeverGetsTheViewerAndADirOnlyLive:   # D4
     if outcome == Outcome.VIEWER_FILE:
         return len(files) == 1 and files[0] != '-' and files[0] != 'DIR'
     if outcome == Outcome.VIEWER_DIR:
-        return files == ['DIR'] and watch != None
+        return (files == ['DIR'] or files == []) and watch != None
     return True
 
 always assertion EveryRunEnds:
@@ -192,8 +195,6 @@ exists assertion ReachesViewerDir:
     return outcome == Outcome.VIEWER_DIR
 exists assertion ReachesStream:
     return outcome == Outcome.STREAM
-exists assertion ReachesHelp:
-    return outcome == Outcome.HELP
 exists assertion ReachesUsage:
     return outcome == Outcome.USAGE
 exists assertion ReachesRejected:

@@ -138,3 +138,12 @@ def eat_on_a_tty_pages_the_listing_rather_than_opening_the_viewer():
             expect(b"main.rs" in ed.plain, f"expected the listing, got: {ed.plain!r}")
             expect(b"Is a directory" not in ed.plain,
                    f"the viewer tried to read the directory: {ed.plain!r}")
+
+
+@test
+def eat_without_arguments_on_a_tty_lists_the_working_directory():
+    with tempfile.TemporaryDirectory() as tmp:
+        _eat_fixture(tmp)
+        with Edit(["--eat"], env={"PAGER": "cat"}, cwd=tmp) as ed:
+            expect(b"main.rs" in ed.plain, f"expected the listing, got: {ed.plain!r}")
+            expect(b"usage:" not in ed.plain, f"printed the short help: {ed.plain!r}")

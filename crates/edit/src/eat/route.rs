@@ -1,5 +1,5 @@
-//! Which way an invocation goes: the viewer, the stream, the short help,
-//! or a usage error. One pure function over the parsed [`Cli`] and what
+//! Which way an invocation goes: the viewer, the stream, or a usage
+//! error. One pure function over the parsed [`Cli`] and what
 //! the environment says about it, the code form of `dispatch()` in
 //! `doc/spec/eat-cli.fizz`. Nothing here opens a file or writes a byte.
 
@@ -38,8 +38,6 @@ pub(crate) enum SourceSpec {
 
 #[derive(Debug, PartialEq, Eq)]
 pub(crate) enum Plan {
-    /// A tty with nothing to read: the short usage line.
-    Help,
     /// The alt-screen viewer over one source, live when `watch` is set.
     Viewer { source: SourceSpec, watch: Option<Duration> },
     /// The ansi stream over the sources in order.
@@ -80,7 +78,10 @@ pub(crate) fn route(cli: &Cli, env: &Env) -> Result<Plan, Usage> {
         return Ok(Plan::Stream { sources: vec![source] });
     }
 
-    let sources: Vec<SourceSpec> = if cli.files.is_empty() {
+    // Nothing named and nothing piped in is `ls`: the working directory.
+    let sources: Vec<SourceSpec> = if cli.files.is_empty() && env.stdin_is_tty {
+        vec![SourceSpec::Dir(PathBuf::from("."))]
+    } else if cli.files.is_empty() {
         vec![SourceSpec::Stdin]
     } else {
         cli.files.iter().map(|f| spec_of(f, env)).collect()
@@ -100,16 +101,12 @@ pub(crate) fn route(cli: &Cli, env: &Env) -> Result<Plan, Usage> {
         }
     }
     if watch.is_some() {
-        let why = match (cli.files.len(), sources.as_slice()) {
-            (0, _) => "needs a file",
-            (1, [SourceSpec::Stdin]) => "cannot watch stdin",
-            (1, _) => viewer_blocker(cli, env),
+        let why = match sources.as_slice() {
+            [SourceSpec::Stdin] => "cannot watch stdin",
+            [_] => viewer_blocker(cli, env),
             _ => "takes a single file",
         };
         return Err(Usage::Watch(why));
-    }
-    if cli.files.is_empty() && env.stdin_is_tty {
-        return Ok(Plan::Help);
     }
     Ok(Plan::Stream { sources })
 }
@@ -174,6 +171,7 @@ mod tests {
     fn the_routing_matrix() {
         let cmd = SourceSpec::Command(vec!["ls".into()]);
         let dir = SourceSpec::Dir(PathBuf::from("DIR"));
+        let cwd = SourceSpec::Dir(PathBuf::from("."));
         let cases: Vec<Case> = vec![
             // a tty: one file takes the viewer, anything else streams; a
             // directory only live
@@ -188,10 +186,10 @@ mod tests {
             (&[], &["a.txt"], PIPE, TTY, stream(vec![file("a.txt")])),
             (&[], &[], PIPE, PIPE, stream(vec![SourceSpec::Stdin])),
             (&[], &[], TTY, PIPE, stream(vec![SourceSpec::Stdin])),
-            // nothing to read on a tty is the short help
-            (&[], &[], TTY, TTY, Ok(Plan::Help)),
-            (&[], &[], PIPE, TTY, Ok(Plan::Help)),
-            (&["-p"], &[], TTY, TTY, Ok(Plan::Help)),
+            // nothing named on a tty stdin lists the working directory
+            (&[], &[], TTY, TTY, stream(vec![cwd.clone()])),
+            (&[], &[], PIPE, TTY, stream(vec![cwd.clone()])),
+            (&["-p"], &[], TTY, TTY, stream(vec![cwd.clone()])),
             // -x: the positionals are the command
             (&["-x"], &["ls"], TTY, TTY, viewer(cmd.clone(), None)),
             (&["-x"], &["ls"], PIPE, TTY, stream(vec![cmd.clone()])),
@@ -203,8 +201,9 @@ mod tests {
             (&["-w", "2s", "-x"], &["ls"], TTY, TTY, viewer(cmd.clone(), Some(2000))),
             (&["-w", "2s"], &["a.txt"], PIPE, TTY, Err(Usage::Watch("needs a tty"))),
             (&["-w", "2s", "-x"], &["ls"], PIPE, TTY, Err(Usage::Watch("needs a tty"))),
-            (&["-w", "2s"], &[], TTY, TTY, Err(Usage::Watch("needs a file"))),
-            (&["-w", "2s"], &[], TTY, PIPE, Err(Usage::Watch("needs a file"))),
+            (&["-w", "2s"], &[], TTY, TTY, viewer(cwd.clone(), Some(2000))),
+            (&["-w", "2s"], &[], PIPE, TTY, Err(Usage::Watch("needs a tty"))),
+            (&["-w", "2s"], &[], TTY, PIPE, Err(Usage::Watch("cannot watch stdin"))),
             (&["-w", "2s"], &["-"], TTY, PIPE, Err(Usage::Watch("cannot watch stdin"))),
             (&["-w", "2s"], &["DIR"], TTY, TTY, viewer(dir.clone(), Some(2000))),
             (&["-w", "2s"], &["DIR"], PIPE, TTY, Err(Usage::Watch("needs a tty"))),

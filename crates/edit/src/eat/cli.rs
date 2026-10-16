@@ -6,8 +6,6 @@
 //! `-w3s` / `-w=3s` / `--watch=3s` are split into two tokens, the only
 //! form argh takes.
 
-use std::process::ExitCode;
-
 use argh::FromArgs;
 
 use crate::langlist::ListFormat;
@@ -302,17 +300,6 @@ pub(crate) fn parse_line_range(s: &str) -> Result<LineRange, String> {
     };
 
     Ok(LineRange { start, end })
-}
-
-/// print short help and exit.
-pub(crate) fn print_short_help(via_eat_flag: bool) -> ExitCode {
-    let name = prog_name();
-    let eat_flag = if via_eat_flag { " --eat" } else { "" };
-    eprintln!(
-        "usage: {name}{eat_flag} [-l <lang>] [-p] [-n] [-L] [--line-range <RANGE>] [--color <WHEN>] [--paging <WHEN>] [--wrap <WHEN>] [-w [<DUR>]] [-T [<DEPTH>]] [-x] [--version] [FILES...]"
-    );
-    eprintln!("try `{name}{eat_flag} --help` for more details.");
-    ExitCode::from(0)
 }
 
 /// parse argv with one ergonomic adjustment: bare `-L` / `--list-languages` (no value

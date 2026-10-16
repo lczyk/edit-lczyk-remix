@@ -122,7 +122,6 @@ pub fn main(via_eat_flag: bool) -> ExitCode {
     }
 
     match plan {
-        Plan::Help => cli::print_short_help(via_eat_flag),
         Plan::Viewer { source, watch } => run_viewer(source, watch, &cli),
         Plan::Stream { sources } => stream::run(&sources, &cli, line_range),
     }

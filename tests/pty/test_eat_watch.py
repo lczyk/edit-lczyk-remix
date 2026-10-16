@@ -123,7 +123,7 @@ def watch_refuses_what_the_viewer_cannot_show():
         cases = [
             (["--eat", "-w", path], b"needs a tty"),
             (["--eat", "-w", "-x", "--", "cat", path], b"needs a tty"),
-            (["--eat", "-w"], b"needs a file"),
+            (["--eat", "-w"], b"cannot watch stdin"),
             (["--eat", "-w", "-"], b"cannot watch stdin"),
             (["--eat", "-w", path, path], b"takes a single file"),
             (["--eat", "-w", "-p", d], b"--plain"),

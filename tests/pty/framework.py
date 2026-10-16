@@ -245,7 +245,7 @@ class Edit:
     assert against the most recent frame.
     """
 
-    def __init__(self, argv=None, cols=None, rows=None, env=None, argv0=None):
+    def __init__(self, argv=None, cols=None, rows=None, env=None, argv0=None, cwd=None):
         """`argv0` is what the binary sees itself called; `"eat"` takes
         the symlink dispatch without needing a symlink."""
         argv = argv or []
@@ -273,6 +273,8 @@ class Edit:
                         os.environ.pop(k, None)
                     else:
                         os.environ[k] = v
+            if cwd:
+                os.chdir(cwd)
             os.execv(EDIT_BIN, [argv0 or EDIT_BIN] + argv)
         _set_winsize(self.fd, cols, rows)
         # Disable ECHO on the pty line discipline. `edit` puts the terminal
