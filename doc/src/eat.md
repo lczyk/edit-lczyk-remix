@@ -29,9 +29,9 @@ is picked, and errors where the viewer would not be.
 `--plain` (`-p`) drops highlighting, decorations and paging -- it makes `eat`
 behave like plain `cat`.
 
-With no arguments and a tty on stdin, `eat` prints short help and exits rather
-than blocking on stdin. With piped stdin and no arguments, it reads stdin. Use
-`-` to name stdin explicitly.
+With no arguments and a tty on stdin, `eat` lists the working directory, like
+`ls` -- the same as `eat .`. With piped stdin and no arguments, it reads stdin.
+Use `-` to name stdin explicitly.
 
 ## Options
 
