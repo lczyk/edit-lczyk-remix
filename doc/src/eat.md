@@ -103,10 +103,11 @@ to detect a language from, so without `-l` the output is sniffed (shebang,
 then content), and most command output lands on Plain Text.
 
 In the viewer the command runs in the background: the screen paints at once
-with `[running]` in the header, keys work while it runs, and the output lands
-when it returns. One run at a time -- `r` while one is running does nothing.
-Quitting kills the command and its children. A command that prints forever
-never lands; `eat` promises "run to completion", not a stream.
+with an `R` status in the header (`-` once idle), keys work while it runs, and
+the output lands when it returns. One run at a time -- `r` while one is
+running does nothing. Quitting kills the command and its children. A command
+that prints forever never lands; `eat` promises "run to completion", not a
+stream.
 
 A rerun that fails without producing anything keeps what is on screen and
 puts the reason in the header: the exit code and the last stderr line, as in
@@ -144,10 +145,14 @@ half-working: stdout not a tty, `--plain`, `--line-range`, no path, `-`,
 more than one path.
 
 Without `-w` the viewer still polls a file every two seconds, but only to
-raise a `[modified on disk]` marker in the header; the buffer moves on `r`
+raise an `M` (modified on disk) status in the header; the buffer moves on `r`
 alone. A command is not polled at all without `-w`: there is nothing cheap to
-ask it. The header's marker slot shows one thing at a time: the modified
-marker, or what the last load had to say.
+ask it.
+
+The status is one letter before the key help, so it never shifts the line:
+`R` a load is running, `E` the last load failed (its note leads the header),
+`M` modified on disk, `-` nothing to say. Live, it follows the interval, as
+in `(live 1000ms, R; q exit, ...)`.
 
 The reload states -- when the buffer moves, what the marker says, where the
 viewport lands -- are modelled in
