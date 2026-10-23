@@ -4,7 +4,7 @@
 //! stays here is the view itself: one [`Source`] in a read-only
 //! `TextBuffer` in edit's textarea (cursor / scroll / selection /
 //! mouse-wheel native). `r` loads the source again, `q` exits. A tick
-//! drives the poll: static, it only raises the `[modified on disk]` marker
+//! drives the poll: static, it only raises the `M` (modified) status
 //! when the source's probe says so; live (`-w`), it loads whenever the
 //! source may have changed. The view never asks what kind of source it
 //! has: a load is started and polled, and lands when it lands. The model
@@ -37,7 +37,7 @@ enum Marker {
 const RUN_POLL: Duration = Duration::from_millis(100);
 
 /// How long a freshly started load is given to land before the view
-/// paints `[running]`: a `cat` lands inside this and never flashes.
+/// shows the `R` status: a `cat` lands inside this and never flashes.
 const RUN_GRACE: Duration = Duration::from_millis(40);
 
 /// Run the snapshot tui pager over `source`, mounted via
@@ -51,11 +51,11 @@ const RUN_GRACE: Duration = Duration::from_millis(40);
 ///
 /// `watch` makes the view live: every interval the source is probed and,
 /// unless the probe says nothing changed, loaded again as if `r` had been
-/// pressed. Static, the probe only raises the `[modified on disk]`
-/// marker, and a source without a probe is not touched until `r`.
+/// pressed. Static, the probe only raises the `M` (modified)
+/// status, and a source without a probe is not touched until `r`.
 ///
 /// A load may take time (a command runs in the background): the view
-/// paints at once with `[running]` in the header, keeps answering keys,
+/// paints at once with the `R` status in the header, keeps answering keys,
 /// and shows the result when it lands. One load at a time; a poll or `r`
 /// that finds one in flight does nothing.
 ///
@@ -90,7 +90,7 @@ pub(crate) fn run_snapshot(
 
     // The first load. A source that cannot be started or read at all is
     // an error to exit with; one that is slow lands later, under
-    // `[running]`.
+    // the `R` status.
     source.start().map_err(|e| io::Error::other(format!("{path_label}: {e}")))?;
     let mut marker = match source.wait_up_to(RUN_GRACE) {
         Some(Err(note)) => return Err(io::Error::other(format!("{path_label}: {note}"))),
@@ -293,25 +293,33 @@ fn settle_language(b: &mut TextBuffer) -> &'static Language {
     lang
 }
 
-/// The marker leads so a long path cannot push it off a narrow screen.
+/// The status is one letter whatever it says (`R` running, `E` the last
+/// load failed, `M` modified on disk, `-` none): it flips with every live
+/// load, and a change of width would shift the rest of the line. A note's
+/// text leads so a long path cannot push it off a narrow screen; it only
+/// changes when a load's outcome does.
 fn snapshot_header(
     path_label: &str,
     marker: &Marker,
     watch: Option<Duration>,
     running: bool,
 ) -> String {
-    let run = if running { "[running] " } else { "" };
     let lead = match marker {
-        Marker::None => run.to_string(),
-        Marker::Modified => format!("{run}[modified on disk] "),
-        Marker::Note(note) => format!("{run}[{note}] "),
+        Marker::Note(note) => format!("[{note}] "),
+        Marker::None | Marker::Modified => String::new(),
+    };
+    let status = match marker {
+        _ if running => 'R',
+        Marker::Note(_) => 'E',
+        Marker::Modified => 'M',
+        Marker::None => '-',
     };
     let live = match watch {
-        Some(every) => format!("live {}ms; ", every.as_millis()),
+        Some(every) => format!("live {}ms, ", every.as_millis()),
         None => String::new(),
     };
     format!(
-        "{lead}{path_label} @ {}  ({live}q exit, r reload, w wrap, arrows/g/G/PgUp/PgDn scroll)",
+        "{lead}{path_label} @ {}  ({live}{status}; q exit, r reload, w wrap, arrows/g/G/PgUp/PgDn scroll)",
         format_clock(),
     )
 }

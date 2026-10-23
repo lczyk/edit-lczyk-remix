@@ -114,8 +114,8 @@ def a_static_command_view_does_not_poll():
             # and must not run or claim a change on its own.
             pause(2.6)
             ed.drain(0.2)
-            expect(b"modified on disk" not in ed.plain, "a static command view raised the marker")
-            expect(b"modified on disk" not in ed.screen(), "a static command view raised the marker")
+            expect(b"M; q exit" not in ed.plain, "a static command view raised the marker")
+            expect(b"M; q exit" not in ed.screen(), "a static command view raised the marker")
             ed.send(b"q")
 
 
@@ -123,7 +123,7 @@ def a_static_command_view_does_not_poll():
 def a_slow_command_does_not_block_the_viewer():
     with Edit(["--eat", "--color", "never", "-w", "300ms", "-x", "--",
                "sh", "-c", "sleep 2; echo v1"], cols=100, rows=8) as ed:
-        expect(b"[running]" in ed.plain, f"no running marker at startup: {ed.plain[:200]!r}")
+        expect(b"R; q exit" in ed.plain, f"no running status at startup: {ed.plain[:200]!r}")
         expect(b"live 300ms" in ed.plain, "the header does not say it is live")
         # keys are answered while the command runs: q quits at once. the
         # pty has to be drained meanwhile, or the exit blocks on the tty.
@@ -140,12 +140,12 @@ def a_slow_command_does_not_block_the_viewer():
 def a_slow_command_lands_when_it_returns():
     with Edit(["--eat", "--color", "never", "-x", "--",
                "sh", "-c", "sleep 1; echo land$((40 + 2))"], cols=100, rows=8) as ed:
-        expect(b"[running]" in ed.plain, "no running marker at startup")
+        expect(b"R; q exit" in ed.plain, "no running status at startup")
         expect(b"land42" not in ed.plain, "output before the command returned")
         pause(1.6)
         ed.drain(0.2)
         expect(b"land42" in ed.plain, "the output did not land")
-        expect(b"[running]" not in ed.screen(), "the running marker outlived the run")
+        expect(b"-; q exit" in ed.screen(), "the running status outlived the run")
         ed.send(b"q")
 
 
