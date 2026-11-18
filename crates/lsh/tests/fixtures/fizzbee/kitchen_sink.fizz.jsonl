@@ -304,3 +304,25 @@
 {"line":94,"kind":"constant.numeric","text":"0"}
 {"line":94,"kind":"other","text":"  "}
 {"line":94,"kind":"comment","text":"# trailing comment"}
+{"line":96,"kind":"keyword.other","text":"def"}
+{"line":96,"kind":"other","text":" "}
+{"line":96,"kind":"method","text":"at_rest"}
+{"line":96,"kind":"other","text":"(runs):"}
+{"line":97,"kind":"other","text":"    "}
+{"line":97,"kind":"keyword.control","text":"for"}
+{"line":97,"kind":"other","text":" v "}
+{"line":97,"kind":"keyword.other","text":"in"}
+{"line":97,"kind":"other","text":" runs:"}
+{"line":98,"kind":"other","text":"        "}
+{"line":98,"kind":"keyword.control","text":"if"}
+{"line":98,"kind":"other","text":" runs[v].step != "}
+{"line":98,"kind":"constant.numeric","text":"0"}
+{"line":98,"kind":"other","text":":"}
+{"line":99,"kind":"other","text":"            "}
+{"line":99,"kind":"keyword.control","text":"return"}
+{"line":99,"kind":"other","text":" "}
+{"line":99,"kind":"constant.language","text":"False"}
+{"line":100,"kind":"other","text":"    "}
+{"line":100,"kind":"keyword.control","text":"return"}
+{"line":100,"kind":"other","text":" "}
+{"line":100,"kind":"constant.language","text":"True"}

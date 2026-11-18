@@ -92,3 +92,9 @@ always eventually assertion LiveCatchesUp:
 exists assertion ReachesTheEnd:
     opts = [t for t in nodes if t.status == Marker.NONE]
     return len(opts) == 0  # trailing comment
+
+def at_rest(runs):
+    for v in runs:
+        if runs[v].step != 0:
+            return False
+    return True

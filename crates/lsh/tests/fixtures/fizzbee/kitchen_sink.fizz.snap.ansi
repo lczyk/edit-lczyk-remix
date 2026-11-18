@@ -93,3 +93,9 @@ Act = \x1b[93menum\x1b[m(\x1b[91m'INIT'\x1b[m, \x1b[91m'TICK'\x1b[m)
     opts = [t \x1b[95mfor\x1b[m t \x1b[94min\x1b[m nodes \x1b[95mif\x1b[m t.status == Marker.NONE]
     \x1b[95mreturn\x1b[m \x1b[93mlen\x1b[m(opts) == \x1b[92m0\x1b[m  \x1b[32m# trailing comment\x1b[m
 
+\x1b[94mdef\x1b[m \x1b[93mat_rest\x1b[m(runs):
+    \x1b[95mfor\x1b[m v \x1b[94min\x1b[m runs:
+        \x1b[95mif\x1b[m runs[v].step != \x1b[92m0\x1b[m:
+            \x1b[95mreturn\x1b[m \x1b[94mFalse\x1b[m
+    \x1b[95mreturn\x1b[m \x1b[94mTrue\x1b[m
+
