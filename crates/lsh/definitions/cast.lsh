@@ -19,7 +19,7 @@ fn cast_event() {
         yield $1 as constant.numeric;
         yield other;
         if /\s*,\s*"([oirmx])"/ {
-            yield $1 as keyword;
+            yield $1 as keyword.other;
             yield other;
         }
         if /\s*,\s*"/ {
