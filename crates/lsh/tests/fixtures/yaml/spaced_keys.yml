@@ -1,0 +1,12 @@
+map:
+  Electronic: [Electronic]
+  Alternative Electronic: [Electronic]
+  Rock & Roll: [Rock]
+  R&B: [Pop]
+  Club Dance: "?"
+  Trip-Hop: [Electronic, Trip-Hop]
+  - list item: 42
+  spaced key:   # comment
+    nested key: true
+  url: http://example.com/a:b
+  not a key http://x:y

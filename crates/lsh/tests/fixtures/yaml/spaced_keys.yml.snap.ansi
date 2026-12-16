@@ -1,0 +1,13 @@
+map:
+  Electronic: \x1b[91m[Electronic]\x1b[m
+  Alternative Electronic: \x1b[91m[Electronic]\x1b[m
+  Rock & Roll: \x1b[91m[Rock]\x1b[m
+  R&B: \x1b[91m[Pop]\x1b[m
+  Club Dance: \x1b[91m"?"\x1b[m
+  Trip-Hop: \x1b[91m[Electronic, Trip-Hop]\x1b[m
+  - list item: \x1b[92m42\x1b[m
+  spaced key:   \x1b[32m# comment\x1b[m
+    nested key: \x1b[94mtrue\x1b[m
+  url: \x1b[91mhttp://example.com/a:b\x1b[m
+  \x1b[91mnot a key http://x:y\x1b[m
+

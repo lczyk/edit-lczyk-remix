@@ -1,0 +1,23 @@
+{"line":1,"kind":"other","text":"map:"}
+{"line":2,"kind":"other","text":"  Electronic: "}
+{"line":2,"kind":"string","text":"[Electronic]"}
+{"line":3,"kind":"other","text":"  Alternative Electronic: "}
+{"line":3,"kind":"string","text":"[Electronic]"}
+{"line":4,"kind":"other","text":"  Rock & Roll: "}
+{"line":4,"kind":"string","text":"[Rock]"}
+{"line":5,"kind":"other","text":"  R&B: "}
+{"line":5,"kind":"string","text":"[Pop]"}
+{"line":6,"kind":"other","text":"  Club Dance: "}
+{"line":6,"kind":"string","text":"\"?\""}
+{"line":7,"kind":"other","text":"  Trip-Hop: "}
+{"line":7,"kind":"string","text":"[Electronic, Trip-Hop]"}
+{"line":8,"kind":"other","text":"  - list item: "}
+{"line":8,"kind":"constant.numeric","text":"42"}
+{"line":9,"kind":"other","text":"  spaced key:   "}
+{"line":9,"kind":"comment","text":"# comment"}
+{"line":10,"kind":"other","text":"    nested key: "}
+{"line":10,"kind":"constant.language","text":"true"}
+{"line":11,"kind":"other","text":"  url: "}
+{"line":11,"kind":"string","text":"http://example.com/a:b"}
+{"line":12,"kind":"other","text":"  "}
+{"line":12,"kind":"string","text":"not a key http://x:y"}
