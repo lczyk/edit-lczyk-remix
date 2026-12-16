@@ -36,6 +36,23 @@ fn shell_command_substitution() {
     }
 }
 
+// Entered just past `${`. The operand can hold quotes and further
+// expansions, each of which may contain a `}` that doesn't close this one.
+fn shell_param_expansion() {
+    loop {
+        if /[^}"'`$\\]+/ {}
+        yield variable;
+        if /\}/ {
+            yield variable;
+            return;
+        }
+        if /$/ {
+            return;
+        }
+        shell_token();
+    }
+}
+
 // Consumes one token, or a single stray character, unless at end of line.
 fn shell_token() {
     if /#.*/ {
@@ -64,9 +81,10 @@ fn shell_token() {
             if /[^"\\$]+/ {}
             yield string;
             if /\\./ {}
-            else if /\$(?:\{[^}]+\}|\(\([^)]*\)\)|[A-Za-z_]\w*|\d+|[#?*!@$-])/ {
+            else if /\$(?:\(\([^)]*\)\)|[A-Za-z_]\w*|\d+|[#?*!@$-])/ {
                 yield variable;
             }
+            else if /\$\{/ { shell_param_expansion(); }
             else if /\$\(/ { shell_command_substitution(); }
             else if /"/ { yield string; break; }
             else { await input; }
@@ -99,9 +117,11 @@ fn shell_token() {
             if /.*/ {}
             yield string;
         }
-    } else if /\$(?:\{[^}]+\}|\(\([^)]*\)\)|[A-Za-z_]\w*|\d+|[#?*!@$-])/ {
-        // $var, ${var:-default}, $((1+2)), etc.
+    } else if /\$(?:\(\([^)]*\)\)|[A-Za-z_]\w*|\d+|[#?*!@$-])/ {
+        // $var, $((1+2)), etc.
         yield variable;
+    } else if /\$\{/ {
+        shell_param_expansion();
     } else if /\$\(/ {
         shell_command_substitution();
     } else if /(?:break|case|continue|done|do|elif|else|esac|fi|for|if|in|return|select|then|time|until|while)\>/ {

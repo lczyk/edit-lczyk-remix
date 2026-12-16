@@ -1,0 +1,7 @@
+x=\x1b[91m"\x1b[m\x1b[96m${a%\x1b[m\x1b[91m"\x1b[m\x1b[96m${a##*[!;[:space:]]}\x1b[m\x1b[91m"\x1b[m\x1b[96m}\x1b[m\x1b[91m"\x1b[m \x1b[32m# strip trailing\x1b[m
+echo after
+y=\x1b[96m${s#*\x1b[m\x1b[91m'} 2>/dev/null; '\x1b[m\x1b[96m}\x1b[m
+echo after
+z=\x1b[96m${s:${#b}+${#m}}\x1b[m \x1b[96m${v:-default}\x1b[m \x1b[96m${#arr[@]}\x1b[m
+echo \x1b[91m"pre \x1b[m\x1b[96m${v%%\x1b[m\x1b[91m"\x1b[m\x1b[96m$mark\x1b[m\x1b[91m"\x1b[m\x1b[96m*}\x1b[m\x1b[91m post"\x1b[m ok
+

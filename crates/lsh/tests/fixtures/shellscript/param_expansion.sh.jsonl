@@ -1,0 +1,31 @@
+{"line":1,"kind":"other","text":"x="}
+{"line":1,"kind":"string","text":"\""}
+{"line":1,"kind":"variable","text":"${a%"}
+{"line":1,"kind":"string","text":"\""}
+{"line":1,"kind":"variable","text":"${a##*[!;[:space:]]}"}
+{"line":1,"kind":"string","text":"\""}
+{"line":1,"kind":"variable","text":"}"}
+{"line":1,"kind":"string","text":"\""}
+{"line":1,"kind":"other","text":" "}
+{"line":1,"kind":"comment","text":"# strip trailing"}
+{"line":2,"kind":"other","text":"echo after"}
+{"line":3,"kind":"other","text":"y="}
+{"line":3,"kind":"variable","text":"${s#*"}
+{"line":3,"kind":"string","text":"'} 2>/dev/null; '"}
+{"line":3,"kind":"variable","text":"}"}
+{"line":4,"kind":"other","text":"echo after"}
+{"line":5,"kind":"other","text":"z="}
+{"line":5,"kind":"variable","text":"${s:${#b}+${#m}}"}
+{"line":5,"kind":"other","text":" "}
+{"line":5,"kind":"variable","text":"${v:-default}"}
+{"line":5,"kind":"other","text":" "}
+{"line":5,"kind":"variable","text":"${#arr[@]}"}
+{"line":6,"kind":"other","text":"echo "}
+{"line":6,"kind":"string","text":"\"pre "}
+{"line":6,"kind":"variable","text":"${v%%"}
+{"line":6,"kind":"string","text":"\""}
+{"line":6,"kind":"variable","text":"$mark"}
+{"line":6,"kind":"string","text":"\""}
+{"line":6,"kind":"variable","text":"*}"}
+{"line":6,"kind":"string","text":" post\""}
+{"line":6,"kind":"other","text":" ok"}
