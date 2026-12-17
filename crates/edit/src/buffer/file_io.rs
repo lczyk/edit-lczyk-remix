@@ -188,9 +188,15 @@ impl TextBuffer {
 
         loop {
             let gap = self.buffer.reserve_gap(self.text_length(), chunk_size, 0);
+            if gap.is_empty() && chunk_size > 1 {
+                // Too big an ask for what is left. Whatever fits is still fine.
+                chunk_size = 1;
+                extra_chunk_size = 1;
+                continue;
+            }
             if gap.is_empty() {
                 // The buffer cannot grow. That is only the end if the input
-                // is too; otherwise the document would be cut short.
+                // ends too, or the document would be cut short.
                 let mut probe = [0u8; 1];
                 if reader.read(&mut probe)? == 0 {
                     break;
@@ -259,9 +265,11 @@ mod tests {
             assert!(tb.read_from(&mut &text[..], hint).is_err(), "hint {hint:?}");
             assert_eq!(tb.text_length(), 0);
         }
-        let mut tb = TextBuffer::new(true).unwrap();
-        tb.read_from(&mut &text[..100 * KIBI], Some(100 * KIBI)).unwrap();
-        assert_eq!(tb.text_length(), 100 * KIBI);
+        for hint in [None, Some(100 * KIBI)] {
+            let mut tb = TextBuffer::new(true).unwrap();
+            tb.read_from(&mut &text[..100 * KIBI], hint).unwrap();
+            assert_eq!(tb.text_length(), 100 * KIBI, "hint {hint:?}");
+        }
     }
 
     #[test]
