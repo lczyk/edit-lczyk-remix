@@ -354,8 +354,11 @@ class Edit:
                 os.write(self.fd, reply)
             except OSError:
                 return
-        self._read(2.0)
-        while self._read(0.08):
+        if not self._read(2.0) and self.wait_exit(0) is None:
+            raise ExpectError("no frame within 2s of the probe replies")
+        # Bounded: a live view on a fast interval never falls quiet.
+        deadline = time.monotonic() + 3.0
+        while time.monotonic() < deadline and self._read(0.08):
             pass
 
     # -- public
