@@ -152,3 +152,31 @@ def a_moving_pointer_does_not_hold_off_the_reload():
                     seen = True
                     break
             expect(seen, "the reload waited for the pointer to stop")
+
+
+@test
+def keys_between_polls_do_not_put_them_off():
+    # Keys every 550ms against a 600ms interval: each lands just before a
+    # poll is due. Counted from the last frame, the poll waits for the key
+    # after, which halves the polls; on a cadence of its own it does not.
+    import re
+    import time
+
+    with tempfile.TemporaryDirectory() as d:
+        path = os.path.join(d, "live.txt")
+        _write(path, ["v00"])
+        with Edit(["--eat", "--color", "never", "-w", "600ms", path], cols=60, rows=10) as ed:
+            start = time.monotonic()
+            version = 0
+            next_key = start + 0.55
+            while time.monotonic() - start < 4.4:
+                version += 1
+                _write(path, ["v%02d" % version])
+                os.utime(path, (version, version))
+                if time.monotonic() >= next_key:
+                    ed.send(b"x", settle=0, drain=False)
+                    next_key += 0.55
+                ed.drain(0.05)
+                pause(0.05)
+            seen = set(re.findall(rb"v(\d\d)", ed.plain))
+            expect(len(seen) >= 6, f"polled {len(seen)} times in 4.4s at 600ms")

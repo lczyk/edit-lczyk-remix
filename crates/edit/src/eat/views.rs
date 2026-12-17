@@ -113,8 +113,11 @@ pub(crate) fn run_snapshot(
     let mut last_poll = Instant::now();
     let mut header = snapshot_header(&path_label, &marker, watch, source.is_running(), editable);
     let poll_interval = watch.unwrap_or(Duration::from_secs(2));
-    let tick_override =
-        std::rc::Rc::new(std::cell::Cell::new(source.is_running().then_some(RUN_POLL)));
+    let next_wake = |running: bool, last_poll: Instant| {
+        if running { Instant::now() + RUN_POLL } else { last_poll + poll_interval }
+    };
+    let wake_at =
+        std::rc::Rc::new(std::cell::Cell::new(Some(next_wake(source.is_running(), last_poll))));
 
     let _session = viewer::ViewerSession::begin(use_color)?;
     let mut outcome = Outcome::Quit;
@@ -123,8 +126,7 @@ pub(crate) fn run_snapshot(
     let mut top_row: CoordType = 0;
 
     let opts = mount::MountOpts {
-        tick_interval: Some(poll_interval),
-        tick_override: Some(tick_override.clone()),
+        wake_at: Some(wake_at.clone()),
         on_probe: Some(reflow_on_ambiguous_width(buf.clone())),
         ..Default::default()
     };
@@ -189,17 +191,16 @@ pub(crate) fn run_snapshot(
             ctx.set_input_consumed();
         }
 
-        // A load in flight: has it landed? Checked every frame; the tick
-        // override keeps frames coming at RUN_POLL while one is out.
+        // A load in flight: has it landed? Checked every frame, and frames
+        // come every RUN_POLL while one is out.
         if let Some(load) = source.poll() {
             marker = apply(&buf, load, &mut lang, show_numbers, wrap);
             last_poll = Instant::now();
             touched = true;
         }
 
-        // The poll. Fires at most every `poll_interval`; mount's
-        // tick_interval keeps the loop awake to hit this branch even with
-        // no user input. Live, anything but a clean "unchanged" is loaded
+        // The poll. Fires every `poll_interval`, and `wake_at` keeps the loop
+        // awake to hit this branch even with no user input. Live, anything but a clean "unchanged" is loaded
         // again; static, the probe only moves the marker, and a source
         // without one is left alone (there is nothing cheap to ask it).
         let now = Instant::now();
@@ -227,8 +228,8 @@ pub(crate) fn run_snapshot(
             }
         }
 
+        wake_at.set(Some(next_wake(source.is_running(), last_poll)));
         if touched {
-            tick_override.set(source.is_running().then_some(RUN_POLL));
             header = snapshot_header(&path_label, &marker, watch, source.is_running(), editable);
             ctx.needs_rerender();
         }

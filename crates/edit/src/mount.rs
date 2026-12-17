@@ -36,7 +36,7 @@
 
 use std::io;
 use std::ops::ControlFlow;
-use std::time::{Duration, Instant};
+use std::time::Instant;
 
 use stdext::arena::{Arena, scratch_arena};
 use stdext::collections::BString;
@@ -59,18 +59,12 @@ pub struct MountOpts {
     /// On (default) lets terminals which drop OSC 4 (e.g. tmux) still
     /// render via their own palette; off forces exact RGB everywhere.
     pub emit_indexed_codes: bool,
-    /// If set, caps the input read timeout so the draw callback fires at
-    /// least every `tick_interval` even with no user input. Use for periodic
-    /// refreshes (clock, disk-change poll) that can't be input-driven.
-    /// `None` (default) means: block on input indefinitely (or until the
-    /// vt parser / tui animation requests a shorter timeout).
-    pub tick_interval: Option<Duration>,
-    /// A shorter tick the draw callback can switch on and off between
-    /// frames, for a stretch where something is pending (a background
-    /// command) and the result should land promptly without the idle
-    /// cadence paying for it. Read before every wait; `None` inside means
-    /// `tick_interval` applies.
-    pub tick_override: Option<std::rc::Rc<std::cell::Cell<Option<Duration>>>>,
+    /// When the draw callback next wants a frame with no input to prompt
+    /// one, for work that can't be input-driven (a disk-change poll).
+    /// Read before every wait, so the callback moves it as it goes, and
+    /// must move it past a frame it was due for or the loop spins. `None`
+    /// inside, or no cell (default), waits on input alone.
+    pub wake_at: Option<std::rc::Rc<std::cell::Cell<Option<Instant>>>>,
     /// Invoked once, after [`term::setup`] has probed the terminal and
     /// [`mount`] has applied the process-global ambiguous width, but
     /// before the first draw.
@@ -87,8 +81,7 @@ impl Default for MountOpts {
         Self {
             fallback_palette: DEFAULT_THEME,
             emit_indexed_codes: true,
-            tick_interval: None,
-            tick_override: None,
+            wake_at: None,
             on_probe: None,
         }
     }
@@ -205,17 +198,11 @@ where
 
     sys::inject_window_size_into_stdin();
 
-    // Ticks count from the last frame, not the last read: idle pointer
-    // motion is read but draws nothing, and must not keep pushing them back.
-    let mut last_frame = Instant::now();
     loop {
-        let tick = [opts.tick_interval, opts.tick_override.as_ref().and_then(|t| t.get())]
-            .into_iter()
-            .flatten()
-            .min();
+        let wake_at = opts.wake_at.as_ref().and_then(|w| w.get());
         let mut timeout = vt_parser.read_timeout().min(tui.read_timeout());
-        if let Some(tick) = tick {
-            timeout = timeout.min(tick.saturating_sub(last_frame.elapsed()));
+        if let Some(at) = wake_at {
+            timeout = timeout.min(at.saturating_duration_since(Instant::now()));
         }
         // Owned, not in the scratch arena: a frame can be presented while
         // the chunk is still being parsed, and presenting uses scratch.
@@ -228,19 +215,18 @@ where
         };
 
         let events = PerChar { inner: input_parser.parse(vt_parser.parse(&inp)), rest: "" };
-        let due = tick.is_some_and(|tick| last_frame.elapsed() >= tick);
-        match run_chunk(&mut tui, &mut draw, events, due, &mut |out| sys::write_stdout(out)) {
-            ControlFlow::Break(()) => return Ok(()),
-            ControlFlow::Continue(true) => last_frame = Instant::now(),
-            ControlFlow::Continue(false) => {}
+        let due = wake_at.is_some_and(|at| Instant::now() >= at);
+        if run_chunk(&mut tui, &mut draw, events, due, &mut |out| sys::write_stdout(out)).is_break()
+        {
+            return Ok(());
         }
     }
 
     Ok(())
 }
 
-/// Draw a frame per event in one read, presenting them to `out` as they go,
-/// and say whether any frame was drawn. `due` is a tick that wants a frame
+/// Draw a frame per event in one read, presenting them to `out` as they go.
+/// `due` is a tick that wants a frame
 /// even when the read was nothing but idle motion. On a break no frame is
 /// drawn, but a copy made in the last frames still goes out to the host
 /// clipboard.
@@ -250,7 +236,7 @@ fn run_chunk<'i, F>(
     events: impl Iterator<Item = input::Input<'i>>,
     due: bool,
     out: &mut dyn FnMut(&str),
-) -> ControlFlow<(), bool>
+) -> ControlFlow<()>
 where
     F: FnMut(&mut Context) -> ControlFlow<()>,
 {
@@ -272,7 +258,7 @@ fn present_events<'i, F>(
     events: impl Iterator<Item = input::Input<'i>>,
     due: bool,
     out: &mut dyn FnMut(&str),
-) -> ControlFlow<(), bool>
+) -> ControlFlow<()>
 where
     F: FnMut(&mut Context) -> ControlFlow<()>,
 {
@@ -303,13 +289,12 @@ where
     // idle mouse motion needs none, unless a tick is due.
     if !drew && (!absorbed || due) {
         draw_one(tui, draw, None)?;
-        drew = true;
         unpresented = true;
     }
     if unpresented {
         present(tui, draw, out)?;
     }
-    ControlFlow::Continue(drew)
+    ControlFlow::Continue(())
 }
 
 fn draw_one<F>(tui: &mut Tui, draw: &mut F, event: Option<input::Input>) -> ControlFlow<()>

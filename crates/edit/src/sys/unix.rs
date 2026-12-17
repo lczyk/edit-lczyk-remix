@@ -212,7 +212,10 @@ pub fn read_stdin(arena: &Arena, mut timeout: time::Duration) -> Option<BString<
                 }
                 #[cfg(not(target_os = "linux"))]
                 {
-                    ret = libc::poll(&mut pollfd, 1, timeout.as_millis() as libc::c_int);
+                    // Rounded up: a wake cut short of its deadline would be
+                    // spent polling again with nothing to do.
+                    let ms = timeout.as_nanos().div_ceil(1_000_000).min(libc::c_int::MAX as u128);
+                    ret = libc::poll(&mut pollfd, 1, ms as libc::c_int);
                 }
                 if ret < 0 {
                     // EINTR (typically from SIGWINCH while polling) is not an
