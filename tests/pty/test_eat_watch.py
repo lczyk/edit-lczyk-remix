@@ -133,3 +133,22 @@ def watch_refuses_what_the_viewer_cannot_show():
             rc, out, err = _run_cli(argv)
             expect(rc == 2, f"{argv}: exit {rc}, want 2: {err!r}")
             expect(why in err, f"{argv}: got {err!r}")
+
+
+@test
+def a_moving_pointer_does_not_hold_off_the_reload():
+    # Motion that changes nothing on screen draws no frame, but the poll
+    # still has to run while the pointer keeps moving.
+    with tempfile.TemporaryDirectory() as d:
+        path = os.path.join(d, "live.txt")
+        _write(path, _numbered(5, "old"))
+        with Edit(["--eat", "--color", "never", "-w", "200ms", path], cols=60, rows=10) as ed:
+            _write(path, _numbered(5, "new"))
+            os.utime(path, (1, 1))
+            seen = False
+            for i in range(40):
+                ed.send(b"\x1b[<35;%d;5M" % (10 + i % 20), settle=0.04)
+                if b"new" in ed.plain:
+                    seen = True
+                    break
+            expect(seen, "the reload waited for the pointer to stop")

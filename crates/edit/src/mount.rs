@@ -36,7 +36,7 @@
 
 use std::io;
 use std::ops::ControlFlow;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use stdext::arena::{Arena, scratch_arena};
 use stdext::collections::BString;
@@ -205,13 +205,17 @@ where
 
     sys::inject_window_size_into_stdin();
 
+    // Ticks count from the last frame, not the last read: idle pointer
+    // motion is read but draws nothing, and must not keep pushing them back.
+    let mut last_frame = Instant::now();
     loop {
+        let tick = [opts.tick_interval, opts.tick_override.as_ref().and_then(|t| t.get())]
+            .into_iter()
+            .flatten()
+            .min();
         let mut timeout = vt_parser.read_timeout().min(tui.read_timeout());
-        if let Some(tick) = opts.tick_interval {
-            timeout = timeout.min(tick);
-        }
-        if let Some(tick) = opts.tick_override.as_ref().and_then(|t| t.get()) {
-            timeout = timeout.min(tick);
+        if let Some(tick) = tick {
+            timeout = timeout.min(tick.saturating_sub(last_frame.elapsed()));
         }
         // Owned, not in the scratch arena: a frame can be presented while
         // the chunk is still being parsed, and presenting uses scratch.
@@ -224,27 +228,33 @@ where
         };
 
         let events = PerChar { inner: input_parser.parse(vt_parser.parse(&inp)), rest: "" };
-        if run_chunk(&mut tui, &mut draw, events, &mut |out| sys::write_stdout(out)).is_break() {
-            return Ok(());
+        let due = tick.is_some_and(|tick| last_frame.elapsed() >= tick);
+        match run_chunk(&mut tui, &mut draw, events, due, &mut |out| sys::write_stdout(out)) {
+            ControlFlow::Break(()) => return Ok(()),
+            ControlFlow::Continue(true) => last_frame = Instant::now(),
+            ControlFlow::Continue(false) => {}
         }
     }
 
     Ok(())
 }
 
-/// Draw a frame per event in one read, presenting them to `out` as they go.
-/// On a break no frame is drawn, but a copy made in the last frames still
-/// goes out to the host clipboard.
+/// Draw a frame per event in one read, presenting them to `out` as they go,
+/// and say whether any frame was drawn. `due` is a tick that wants a frame
+/// even when the read was nothing but idle motion. On a break no frame is
+/// drawn, but a copy made in the last frames still goes out to the host
+/// clipboard.
 fn run_chunk<'i, F>(
     tui: &mut Tui,
     draw: &mut F,
     events: impl Iterator<Item = input::Input<'i>>,
+    due: bool,
     out: &mut dyn FnMut(&str),
-) -> ControlFlow<()>
+) -> ControlFlow<(), bool>
 where
     F: FnMut(&mut Context) -> ControlFlow<()>,
 {
-    let flow = present_events(tui, draw, events, out);
+    let flow = present_events(tui, draw, events, due, out);
     if flow.is_break() {
         let scratch = scratch_arena(None);
         let mut copy = BString::empty();
@@ -260,8 +270,9 @@ fn present_events<'i, F>(
     tui: &mut Tui,
     draw: &mut F,
     events: impl Iterator<Item = input::Input<'i>>,
+    due: bool,
     out: &mut dyn FnMut(&str),
-) -> ControlFlow<()>
+) -> ControlFlow<(), bool>
 where
     F: FnMut(&mut Context) -> ControlFlow<()>,
 {
@@ -289,15 +300,16 @@ where
         }
     }
     // A read with no events (a tick) still gets a frame. One of nothing but
-    // idle mouse motion needs none.
-    if !drew && !absorbed {
+    // idle mouse motion needs none, unless a tick is due.
+    if !drew && (!absorbed || due) {
         draw_one(tui, draw, None)?;
+        drew = true;
         unpresented = true;
     }
     if unpresented {
         present(tui, draw, out)?;
     }
-    ControlFlow::Continue(())
+    ControlFlow::Continue(drew)
 }
 
 fn draw_one<F>(tui: &mut Tui, draw: &mut F, event: Option<input::Input>) -> ControlFlow<()>
@@ -386,6 +398,7 @@ mod tests {
                 ControlFlow::Break(())
             },
             [input::Input::Text("q")].into_iter(),
+            false,
             &mut |out| written.push_str(out),
         );
         assert!(flow.is_break());
