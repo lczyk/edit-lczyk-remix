@@ -159,7 +159,8 @@ pub fn flush_clipboard_to_host<'a>(arena: &'a Arena, out: &mut BString<'a>, tui:
 }
 
 /// Mount edit's [`Tui`] and run the input/render loop until `draw` returns
-/// [`ControlFlow::Break`] or stdin closes.
+/// [`ControlFlow::Break`] -- input read after it is dropped -- or stdin
+/// closes.
 ///
 /// `draw` is invoked once per input event and once per settle pass. It
 /// composes the node tree (typically a single [`Context::textarea`] +
@@ -193,57 +194,94 @@ where
     sys::inject_window_size_into_stdin();
 
     loop {
-        {
+        let mut timeout = vt_parser.read_timeout().min(tui.read_timeout());
+        if let Some(tick) = opts.tick_interval {
+            timeout = timeout.min(tick);
+        }
+        if let Some(tick) = opts.tick_override.as_ref().and_then(|t| t.get()) {
+            timeout = timeout.min(tick);
+        }
+        // Owned, not in the scratch arena: a frame can be presented while
+        // the chunk is still being parsed, and presenting uses scratch.
+        let inp = {
             let scratch = scratch_arena(None);
-            let mut timeout = vt_parser.read_timeout().min(tui.read_timeout());
-            if let Some(tick) = opts.tick_interval {
-                timeout = timeout.min(tick);
-            }
-            if let Some(tick) = opts.tick_override.as_ref().and_then(|t| t.get()) {
-                timeout = timeout.min(tick);
-            }
             let Some(inp) = sys::read_stdin(&scratch, timeout) else {
                 break;
             };
-            let vt_iter = vt_parser.parse(&inp);
-            let mut iter = PerChar { inner: input_parser.parse(vt_iter), rest: "" };
-            let mut absorbed = false;
-            let mut drew = false;
-            while {
-                let event = iter.next();
-                let more = event.is_some();
-                if event.as_ref().is_some_and(|e| tui.absorb_idle_motion(e)) {
-                    absorbed = true;
-                } else if more || drew || !absorbed {
-                    drew = true;
+            inp.to_string()
+        };
+
+        let vt_iter = vt_parser.parse(&inp);
+        let mut iter = PerChar { inner: input_parser.parse(vt_iter), rest: "" };
+        let mut absorbed = false;
+        let mut drew = false;
+        while {
+            let event = iter.next();
+            let more = event.is_some();
+            if event.as_ref().is_some_and(|e| tui.absorb_idle_motion(e)) {
+                absorbed = true;
+            } else if more || drew || !absorbed {
+                drew = true;
+                let flow = {
                     let mut ctx = tui.create_context(event);
-                    if draw(&mut ctx).is_break() {
-                        return Ok(());
-                    }
+                    draw(&mut ctx)
+                };
+                if flow.is_break() {
+                    flush_on_exit(&mut tui);
+                    return Ok(());
                 }
-                more
-            } {}
-
-            // A batch of nothing but idle mouse motion needs no frame at all.
-            if absorbed && !drew {
-                continue;
+                // A press split off a chunk is presented before the next one
+                // runs, exactly as if it had been read on its own: some of
+                // what a press consults, like the horizontal scroll bound,
+                // only settles in a render.
+                if iter.splitting() && present(&mut tui, &mut draw).is_break() {
+                    flush_on_exit(&mut tui);
+                    return Ok(());
+                }
             }
-        }
+            more
+        } {}
 
-        while tui.needs_settling() {
-            let mut ctx = tui.create_context(None);
-            if draw(&mut ctx).is_break() {
-                return Ok(());
-            }
+        // A batch of nothing but idle mouse motion needs no frame at all.
+        if absorbed && !drew {
+            continue;
         }
-
-        let scratch = scratch_arena(None);
-        let mut out = tui.render(&scratch);
-        flush_clipboard_to_host(&scratch, &mut out, &mut tui);
-        sys::write_stdout(&out);
+        if present(&mut tui, &mut draw).is_break() {
+            flush_on_exit(&mut tui);
+            return Ok(());
+        }
     }
 
     Ok(())
+}
+
+/// Settle the layout, then render and write the frame.
+fn present<F>(tui: &mut Tui, draw: &mut F) -> ControlFlow<()>
+where
+    F: FnMut(&mut Context) -> ControlFlow<()>,
+{
+    while tui.needs_settling() {
+        let mut ctx = tui.create_context(None);
+        if draw(&mut ctx).is_break() {
+            return ControlFlow::Break(());
+        }
+    }
+    let scratch = scratch_arena(None);
+    let mut out = tui.render(&scratch);
+    flush_clipboard_to_host(&scratch, &mut out, tui);
+    sys::write_stdout(&out);
+    ControlFlow::Continue(())
+}
+
+/// On the way out no frame is drawn, but a copy made in the last frames
+/// must still reach the host clipboard.
+fn flush_on_exit(tui: &mut Tui) {
+    let scratch = scratch_arena(None);
+    let mut out = BString::empty();
+    flush_clipboard_to_host(&scratch, &mut out, tui);
+    if !out.is_empty() {
+        sys::write_stdout(&out);
+    }
 }
 
 /// Splits each text chunk into one event per character. A mount has keys
@@ -254,6 +292,14 @@ where
 struct PerChar<'input, I> {
     inner: I,
     rest: &'input str,
+}
+
+impl<I> PerChar<'_, I> {
+    /// Whether the event just yielded was split off a chunk with more of it
+    /// still to come.
+    fn splitting(&self) -> bool {
+        !self.rest.is_empty()
+    }
 }
 
 impl<'input, I: Iterator<Item = input::Input<'input>>> Iterator for PerChar<'input, I> {

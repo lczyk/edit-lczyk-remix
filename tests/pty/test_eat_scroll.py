@@ -149,3 +149,32 @@ def presses_read_together_apply_in_order():
             ed.send(b"kj")
             rows = re.findall(rb"row (\d{3})", ed.screen())
             expect(rows[:1] == [b"002"], f"k at the top then j: {rows[:2]!r}")
+
+
+@test
+def a_copy_read_with_q_still_reaches_the_terminal():
+    from framework import primary
+    with tempfile.TemporaryDirectory() as d:
+        path = os.path.join(d, "rows.txt")
+        _write(path, ["copy me"])
+        with Edit(["--eat", "--color", "never", path], cols=40, rows=8) as ed:
+            ed.send(primary("a"))
+            mark = ed.mark()
+            ed.send(primary("c") + b"q")
+            expect(ed._wait_exit(1.0), "q did not quit")
+            expect(b"\x1b]52;c;" in ed.buf[mark:], "the copy never reached the terminal")
+
+
+@test
+def a_scroll_right_read_with_a_scroll_down_sees_the_new_rows():
+    # The rightward bound comes from the rows on screen: `l` must see the
+    # wide row that `j`, read in the same chunk, brought into view.
+    with tempfile.TemporaryDirectory() as d:
+        path = os.path.join(d, "rows.txt")
+        wide = "wide" + "".join("<%03d>" % i for i in range(60))
+        _write(path, ["s%d" % i for i in range(1, 8)] + [wide] + ["t"] * 20)
+        with Edit(["--eat", "--color", "never", "--wrap", "never", path], cols=40, rows=8) as ed:
+            ed.send(b"jl")
+            screen = ed.screen()
+            expect(b"<002>" in screen and b"wide<000>" not in screen,
+                   "the scroll right was lost")
