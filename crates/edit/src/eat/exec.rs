@@ -40,8 +40,8 @@ fn spawn(argv: &[String]) -> io::Result<Child> {
 }
 
 /// A command running in the background. Its two pipes are drained on
-/// threads so a chatty command cannot fill one and stall; [`Run::poll`]
-/// is a non-blocking `try_wait`. Dropping it kills the child, so a
+/// threads so a chatty command cannot fill one and stall, and
+/// [`Run::poll`] never blocks. Dropping it kills the child, so a
 /// command that outlives the viewer does not keep running into a closed
 /// pipe.
 pub(crate) struct Run {
@@ -72,11 +72,18 @@ pub(crate) fn start(argv: &[String]) -> io::Result<Run> {
 }
 
 impl Run {
-    /// `Some` once the command has exited, with everything it wrote.
+    /// `Some` once the command has exited and its pipes have closed, with
+    /// everything it wrote. A child it left behind can hold them open past
+    /// its exit, and joining a reader then would block.
     pub(crate) fn poll(&mut self) -> io::Result<Option<Output>> {
         let Some(status) = self.child.try_wait()? else {
             return Ok(None);
         };
+        let reading =
+            |h: &Option<JoinHandle<Vec<u8>>>| h.as_ref().is_some_and(|h| !h.is_finished());
+        if reading(&self.stdout) || reading(&self.stderr) {
+            return Ok(None);
+        }
         let stdout = self.stdout.take().and_then(|h| h.join().ok()).unwrap_or_default();
         let stderr = self.stderr.take().and_then(|h| h.join().ok()).unwrap_or_default();
         Ok(Some(Output { stdout, stderr, status }))
@@ -137,6 +144,18 @@ mod tests {
 
     fn argv(parts: &[&str]) -> Vec<String> {
         parts.iter().map(|s| s.to_string()).collect()
+    }
+
+    #[test]
+    fn a_child_left_holding_the_pipes_does_not_block_a_poll() {
+        use std::time::{Duration, Instant};
+
+        let mut run = start(&argv(&["sh", "-c", "sleep 1 & echo hi"])).unwrap();
+        // The shell is gone by now, the sleep it left behind is not.
+        std::thread::sleep(Duration::from_millis(200));
+        let t = Instant::now();
+        assert!(run.poll().unwrap().is_none(), "landed before the pipes closed");
+        assert!(t.elapsed() < Duration::from_millis(300), "poll blocked for {:?}", t.elapsed());
     }
 
     #[test]
