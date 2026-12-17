@@ -147,9 +147,8 @@ pub(crate) fn run_snapshot(
             match action {
                 ViewerKey::Quit => return ControlFlow::Break(()),
                 ViewerKey::Edit => {
-                    let mut b = buf.borrow_mut();
-                    b.cursor_move_to_visual(Point { x: 0, y: top_row });
-                    outcome = Outcome::Edit { line: b.cursor_logical_pos().y };
+                    let (logical, _) = buf.borrow().resolve_visual_pos(Point { x: 0, y: top_row });
+                    outcome = Outcome::Edit { line: logical.y };
                     return ControlFlow::Break(());
                 }
                 ViewerKey::Copy => buf.borrow_mut().copy(ctx.clipboard_mut()),
