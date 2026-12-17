@@ -10,11 +10,7 @@ import re
 import tempfile
 import termios
 
-from framework import EXIT, Edit, expect, probe_replies, test
-
-# The editor probes the terminal on startup just as the viewer did; these
-# stand in for the terminal's replies, as the harness does at spawn.
-PROBE_REPLIES = b"".join(probe_replies())
+from framework import EXIT, Edit, expect, test
 
 
 def _rows(screen):
@@ -26,9 +22,15 @@ def _write_rows(path, n):
         f.write("".join(f"row {i:03d}\n" for i in range(1, n + 1)))
 
 
-def _to_editor(ed):
-    ed.send(b"e")
-    ed.send(PROBE_REPLIES)
+def _to_editor(ed, keys=b"e", ambiguous_width=1):
+    # The editor probes the terminal on startup just as the viewer did.
+    mark = ed.mark()
+    ed.send(keys, drain=False)
+    ed.answer_probe(mark, ambiguous_width)
+
+
+def _editor_frame(ed):
+    return ed.screen().split(b"file  edit  view")[-1]
 
 
 @test
@@ -58,13 +60,18 @@ def e_on_a_wrapped_line_opens_its_logical_line():
             f.write("".join(f"row {i:03d}\n" for i in range(1, 5)))
             f.write("row 005 " + "x" * 120 + " tail\n")
             f.write("".join(f"row {i:03d}\n" for i in range(6, 60)))
-        with Edit(["--eat", "--color", "never", "--wrap", "always", path], cols=40, rows=12) as ed:
+        with Edit(["--eat", "--color", "never", "--wrap", "always", "wide.txt"],
+                  cols=40, rows=12, cwd=d) as ed:
             for _ in range(6):
                 ed.send(b"j")
-            expect(_rows(ed.screen())[:1] == [b"006"], "row 005's continuation is not on top")
+            above = ed.screen().split(b"wide.txt @")[-1].split(b"row 006")[0]
+            expect(b"tail" in above and b"row 005" not in above,
+                   f"row 005's continuation is not on top: {above!r}")
             _to_editor(ed)
             ed.send(b"Z")
-            expect(b"Zrow 005" in ed.screen(), "edit did not open the wrapped line's start")
+            frame = _editor_frame(ed)
+            expect(_rows(frame)[:1] == [b"005"] and b"Zrow 005" in frame,
+                   f"edit did not open the wrapped line at its start: {_rows(frame)[:3]!r}")
 
 
 @test
@@ -98,8 +105,7 @@ def e_after_a_scroll_in_the_same_read_opens_the_scrolled_line():
         path = os.path.join(d, "rows.txt")
         _write_rows(path, 100)
         with Edit(["--eat", "--color", "never", path], cols=60, rows=12) as ed:
-            ed.send(b"jjje")
-            ed.send(PROBE_REPLIES)
+            _to_editor(ed, b"jjje")
             ed.send(b"Z")
             expect(b"Zrow 004" in ed.screen(), "e did not see the scroll read with it")
 
@@ -127,7 +133,6 @@ def the_editor_measures_at_its_own_probed_width():
             viewer = ed.screen().decode("utf-8", "replace")
             expect("END" in viewer and "\u00a7" * 30 + "END" not in viewer,
                    "the viewer did not wrap at its own width of two")
-            ed.send(b"e")
-            ed.send(b"".join(probe_replies(1)))
+            _to_editor(ed, ambiguous_width=1)
             screen = ed.screen().decode("utf-8", "replace")
             expect("\u00a7" * 30 + "END" in screen, "the line wrapped at the viewer's width")

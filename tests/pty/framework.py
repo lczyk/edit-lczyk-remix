@@ -330,21 +330,26 @@ class Edit:
         return True
 
     def _settle(self) -> None:
-        # Drain the startup probe writes.
-        self._read(0.25)
-        while self._read(0.05):
-            pass
-        # Stubbed replies so edit's startup loop exits. Tolerate the case
-        # where edit exited before reaching its probe phase (e.g. cli
-        # error path): the PTY is then closed and writes raise EIO. In
-        # that case ed.buf already holds whatever edit printed.
-        for reply in probe_replies(self.ambiguous_width):
+        self.answer_probe(0, self.ambiguous_width)
+
+    def answer_probe(self, mark: int, ambiguous_width: int = 1) -> None:
+        """Answer the terminal probe written after `mark` once it is out, then
+        read until the frame it held back has painted.
+
+        Replies sent early land in cooked mode, and keys sent before the
+        frame can be read as part of the probe. A child that exits first
+        (a cli error) never probes: its output is then all in `buf`.
+        """
+        deadline = time.monotonic() + 5.0
+        while b"\x1b[c" not in self.buf[mark:] and time.monotonic() < deadline:
+            if not self._read(0.05) and self.wait_exit(0) is not None:
+                return
+        for reply in probe_replies(ambiguous_width):
             try:
                 os.write(self.fd, reply)
             except OSError:
-                break
-        # Read until the opening frame finishes painting.
-        self._read(0.25)
+                return
+        self._read(2.0)
         while self._read(0.08):
             pass
 
