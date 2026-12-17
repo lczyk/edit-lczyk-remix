@@ -66,15 +66,24 @@ pub struct Csi {
 
 pub struct Parser {
     state: State,
+    /// When a trailing escape was first waited on, so that only its own
+    /// timeout, not a read cut short for another reason, makes it a key.
+    esc_since: Option<time::Instant>,
     // Csi is not part of State, because it allows us
     // to more quickly erase and reuse the struct.
     csi: Csi,
 }
 
+// 100ms is a upper ceiling for a responsive feel. Realistically though, this
+// could be much lower. However, there seem to be issues with OpenSSH on
+// Windows. See: https://github.com/PowerShell/Win32-OpenSSH/issues/2275
+const ESC_TIMEOUT: time::Duration = time::Duration::from_millis(100);
+
 impl Parser {
     pub fn new() -> Self {
         Self {
             state: State::Ground,
+            esc_since: None,
             csi: Csi { params: [0; 32], param_count: 0, private_byte: '\0', final_byte: '\0' },
         }
     }
@@ -86,12 +95,10 @@ impl Parser {
     /// is just the result of the user literally pressing the Escape key.
     pub fn read_timeout(&mut self) -> std::time::Duration {
         match self.state {
-            // 100ms is a upper ceiling for a responsive feel.
-            // Realistically though, this could be much lower.
-            //
-            // However, there seems to be issues with OpenSSH on Windows.
-            // See: https://github.com/PowerShell/Win32-OpenSSH/issues/2275
-            State::Esc => time::Duration::from_millis(100),
+            State::Esc => {
+                let since = *self.esc_since.get_or_insert_with(time::Instant::now);
+                ESC_TIMEOUT.saturating_sub(since.elapsed())
+            }
             _ => time::Duration::MAX,
         }
     }
@@ -104,6 +111,9 @@ impl Parser {
         &'parser mut self,
         input: &'input str,
     ) -> Stream<'parser, 'input> {
+        if !input.is_empty() {
+            self.esc_since = None;
+        }
         Stream { parser: self, input, off: 0 }
     }
 }
@@ -165,7 +175,11 @@ impl<'input> Stream<'_, 'input> {
         // and there was indeed a timeout, we should be called with an empty
         // input. In that case we'll return the escape as its own token.
         if input.is_empty() && matches!(self.parser.state, State::Esc) {
+            if self.parser.esc_since.is_some_and(|since| since.elapsed() < ESC_TIMEOUT) {
+                return None;
+            }
             self.parser.state = State::Ground;
+            self.parser.esc_since = None;
             return Some(Token::Esc('\0'));
         }
 
@@ -410,6 +424,22 @@ mod tests {
             assert!(msgs.is_empty(), "input {case:?} tripped {msgs:?}");
             let _ = tokens;
         }
+    }
+
+    #[test]
+    fn a_lone_escape_waits_out_its_own_timeout() {
+        let mut p = Parser::new();
+        assert!(p.parse("\x1b").next().is_none());
+        p.read_timeout();
+        // A read cut short by something else, like a tick, is not the escape
+        // timeout: the rest of the sequence may still be on its way.
+        assert!(p.parse("").next().is_none());
+        assert!(matches!(p.parse("[B").next(), Some(Token::Csi(c)) if c.final_byte == 'B'));
+
+        assert!(p.parse("\x1b").next().is_none());
+        let wait = p.read_timeout();
+        std::thread::sleep(wait + time::Duration::from_millis(10));
+        assert!(matches!(p.parse("").next(), Some(Token::Esc('\0'))));
     }
 
     #[test]
