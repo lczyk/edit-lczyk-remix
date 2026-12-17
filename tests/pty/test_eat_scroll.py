@@ -227,3 +227,22 @@ def toggling_wrap_near_the_end_keeps_the_top_line():
             ed.send(b"w")
             rows = re.findall(rb"row (\d{3})", ed.screen())
             expect(rows[:1] == [b"098"], f"w pulled the view back: {rows[:2]!r}")
+
+
+@test
+def a_resize_after_a_click_keeps_the_scroll():
+    # A click focuses the textarea, which makes its cursor look like the
+    # reader's place to a reflow. In the viewer the place is the viewport.
+    with tempfile.TemporaryDirectory() as d:
+        path = os.path.join(d, "rows.txt")
+        _write(path, ["row %03d" % i for i in range(1, 101)])
+        with Edit(["--eat", "--color", "never", path], cols=40, rows=10) as ed:
+            mark = ed.mark()
+            ed.send(b"\x1b[<0;10;4M")
+            ed.send(b"\x1b[<0;10;4m")
+            expect(b"\x1b[?25h" in ed.buf[mark:], "setup: the click did not focus the textarea")
+            for _ in range(30):
+                ed.send(b"j", settle=0.02)
+            # screen() resizes the terminal and back
+            rows = re.findall(rb"row (\d{3})", ed.screen().split(b"rows.txt @")[-1])
+            expect(rows[:1] == [b"031"], f"the resize moved the view: {rows[:2]!r}")

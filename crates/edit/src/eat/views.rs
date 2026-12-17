@@ -98,6 +98,7 @@ pub(crate) fn run_snapshot(
         b.set_margin_enabled(show_numbers);
         b.set_word_wrap(wrap);
         b.set_read_only(true);
+        b.set_viewport_is_place(true);
     }
 
     // The first load. A source that cannot be started or read at all is

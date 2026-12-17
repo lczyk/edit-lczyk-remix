@@ -438,6 +438,7 @@ pub struct TextBuffer {
     insert_final_newline: bool,
     overtype: bool,
     read_only: bool,
+    viewport_is_place: bool,
 
     /// Sticky x kept across vertical cursor motion so moving Down through a
     /// short line and then back up doesn't forget the original column.
@@ -531,6 +532,7 @@ impl TextBuffer {
             insert_final_newline: false,
             overtype: false,
             read_only: false,
+            viewport_is_place: false,
 
             preferred_column: 0,
 
@@ -661,6 +663,16 @@ impl TextBuffer {
     /// and `read_file()` are unaffected.
     pub fn set_read_only(&mut self, read_only: bool) {
         self.read_only = read_only;
+    }
+
+    /// Marks the viewport, not the cursor, as the reader's place: a pager.
+    /// A reflow then keeps the viewport rather than following the cursor.
+    pub fn set_viewport_is_place(&mut self, viewport_is_place: bool) {
+        self.viewport_is_place = viewport_is_place;
+    }
+
+    pub fn viewport_is_place(&self) -> bool {
+        self.viewport_is_place
     }
 
     /// The newline type used in the document. LF or CRLF.
