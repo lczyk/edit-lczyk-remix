@@ -137,7 +137,7 @@ fn run(launch: cli::Launch) -> apperr::Result<()> {
         // The document was read before the probe, at whatever width the
         // process had -- eat's viewer may have probed already.
         let measured_at = edit::unicode::ambiguous_width();
-        let (probe, restore) = edit::term::setup(&mut vt_parser, edit::framebuffer::DEFAULT_THEME);
+        let (probe, restore) = edit::term::setup(edit::framebuffer::DEFAULT_THEME);
         edit::unicode::setup_ambiguous_width(probe.ambiguous_width);
         if probe.ambiguous_width as usize != measured_at {
             state.document.buffer.borrow_mut().reflow();

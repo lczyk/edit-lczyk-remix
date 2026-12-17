@@ -188,7 +188,7 @@ where
     #[cfg(debug_assertions)]
     let _panic_hook = install_panic_hook();
 
-    let (probe, _restore) = term::setup(&mut vt_parser, opts.fallback_palette);
+    let (probe, _restore) = term::setup(opts.fallback_palette);
     tui.setup_indexed_colors(probe.indexed_colors);
     if opts.emit_indexed_codes {
         tui.setup_emit_indexed_codes(true);

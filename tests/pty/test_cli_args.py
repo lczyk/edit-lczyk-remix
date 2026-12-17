@@ -188,3 +188,23 @@ def a_terminal_that_never_answers_the_probe_still_gets_the_editor():
             while b"hello" not in ed.plain and time.monotonic() < deadline:
                 ed.drain(0.2)
             expect(b"hello" in ed.plain, "the editor never opened")
+
+
+@test
+def a_probe_reply_cut_off_midway_still_gets_the_editor():
+    # The probe gives up on the terminal partway through an escape sequence;
+    # what is read after it must not be taken as the rest of that sequence.
+    from framework import EXIT
+
+    with tempfile.TemporaryDirectory() as tmp:
+        with open(os.path.join(tmp, "notes.txt"), "w") as f:
+            f.write("hello\n")
+        with Edit(["notes.txt"], cols=60, rows=10, cwd=tmp, answer_probe=False) as ed:
+            os.write(ed.fd, b"\x1b]10;rgb:ff/")
+            deadline = time.monotonic() + 8
+            while b"hello" not in ed.plain and time.monotonic() < deadline:
+                ed.drain(0.2)
+            expect(b"hello" in ed.plain, "the editor never opened")
+            ed.send(EXIT)
+            status = ed.wait_exit(2.0)
+            expect(status == 0, f"the editor did not exit cleanly: {status}")

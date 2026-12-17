@@ -64,10 +64,13 @@ fn take_restore() -> Option<&'static str> {
 /// (terminal capabilities reply) closes the round-trip. `fallback_palette`
 /// seeds the returned palette; OSC 4/10/11 responses overwrite individual
 /// slots. Slots the terminal doesn't report stay at the fallback value.
+///
+/// The replies are parsed apart from the caller's input: a probe that gives
+/// up partway through a sequence must not leave the caller's parser inside it.
 pub fn setup(
-    vt_parser: &mut vt::Parser,
     fallback_palette: [StraightRgba; INDEXED_COLORS_COUNT],
 ) -> (TerminalProbe, RestoreModes) {
+    let mut vt_parser = vt::Parser::new();
     MODES_SET.store(true, Ordering::Relaxed);
     sys::write_stdout(concat!(
         // 1049: Alternative Screen Buffer
