@@ -214,13 +214,12 @@ pub(crate) fn run_snapshot(
             touched = true;
         }
 
-        // The poll. Fires every `poll_interval`, and `wake_at` keeps the loop
-        // awake to hit this branch even with no user input. Live, anything but a clean "unchanged" is loaded
-        // again; static, the probe only moves the marker, and a source
-        // without one is left alone (there is nothing cheap to ask it).
-        let now = Instant::now();
-        if !source.is_running() && now.duration_since(last_poll) >= poll_interval {
-            last_poll = now;
+        // The poll, `poll_interval` after the last one finished. `wake_at`
+        // keeps the loop awake to hit this branch even with no user input.
+        // Live, anything but a clean "unchanged" is loaded again. Static,
+        // the probe only moves the marker, and a source without one is left
+        // alone (there is nothing cheap to ask it).
+        if !source.is_running() && last_poll.elapsed() >= poll_interval {
             let next = match (watch.is_some(), source.probe()) {
                 (true, Probe::Changed | Probe::Unknown) => {
                     touched = true;
@@ -241,6 +240,9 @@ pub(crate) fn run_snapshot(
                 marker = next;
                 touched = true;
             }
+            // Counted from here, or a listing slower than the interval
+            // would find the next poll due in the frame that follows.
+            last_poll = Instant::now();
         }
 
         wake_at.set(Some(next_wake(source.is_running(), last_poll)));
