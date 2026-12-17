@@ -173,8 +173,10 @@ def a_scroll_right_read_with_a_scroll_down_sees_the_new_rows():
         path = os.path.join(d, "rows.txt")
         wide = "wide" + "".join("<%03d>" % i for i in range(60))
         _write(path, ["s%d" % i for i in range(1, 8)] + [wide] + ["t"] * 20)
-        with Edit(["--eat", "--color", "never", "--wrap", "never", path], cols=40, rows=8) as ed:
-            ed.send(b"jl")
-            screen = ed.screen()
-            expect(b"<002>" in screen and b"wide<000>" not in screen,
-                   "the scroll right was lost")
+        for down in (b"j", b"\x1b[B"):
+            with Edit(["--eat", "--color", "never", "--wrap", "never", path],
+                      cols=40, rows=8) as ed:
+                ed.send(down + b"l")
+                screen = ed.screen()
+                expect(b"<002>" in screen and b"wide<000>" not in screen,
+                       f"the scroll right after {down!r} was lost")

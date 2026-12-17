@@ -230,26 +230,16 @@ where
                     flush_on_exit(&mut tui);
                     return Ok(());
                 }
-                // A press split off a chunk is presented before the next one
-                // runs, exactly as if it had been read on its own: some of
-                // what a press consults, like the horizontal scroll bound,
-                // only settles in a render.
-                if iter.splitting() && present(&mut tui, &mut draw).is_break() {
+                // Each event is presented before the next one runs, exactly as
+                // if it had been read on its own: some of what a press consults,
+                // like the horizontal scroll bound, only settles in a render.
+                if present(&mut tui, &mut draw).is_break() {
                     flush_on_exit(&mut tui);
                     return Ok(());
                 }
             }
             more
         } {}
-
-        // A batch of nothing but idle mouse motion needs no frame at all.
-        if absorbed && !drew {
-            continue;
-        }
-        if present(&mut tui, &mut draw).is_break() {
-            flush_on_exit(&mut tui);
-            return Ok(());
-        }
     }
 
     Ok(())
@@ -292,14 +282,6 @@ fn flush_on_exit(tui: &mut Tui) {
 struct PerChar<'input, I> {
     inner: I,
     rest: &'input str,
-}
-
-impl<I> PerChar<'_, I> {
-    /// Whether the event just yielded was split off a chunk with more of it
-    /// still to come.
-    fn splitting(&self) -> bool {
-        !self.rest.is_empty()
-    }
 }
 
 impl<'input, I: Iterator<Item = input::Input<'input>>> Iterator for PerChar<'input, I> {
