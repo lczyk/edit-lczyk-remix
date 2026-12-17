@@ -314,22 +314,22 @@ pub fn write_stdout(text: &str) {
     // the write will potentially fail with EAGAIN.
     set_tty_nonblocking(false);
 
-    let buf = text.as_bytes();
-    let mut written = 0;
-
-    while written < buf.len() {
-        let w = &buf[written..];
-        let w = &buf[..w.len().min(GIBI)];
+    write_all(text.as_bytes(), |w| {
         let n = unsafe { libc::write(STATE.stdout, w.as_ptr().cast(), w.len()) };
+        if n >= 0 { Ok(n as usize) } else { Err(errno()) }
+    });
+}
 
-        if n >= 0 {
-            written += n as usize;
-            continue;
-        }
-
-        let err = errno();
-        if err != libc::EINTR {
-            return;
+/// Hand `buf` to `write` until all of it is out, resuming after a short
+/// write and retrying on EINTR. Any other error gives up.
+fn write_all(buf: &[u8], mut write: impl FnMut(&[u8]) -> Result<usize, i32>) {
+    let mut written = 0;
+    while written < buf.len() {
+        let rest = &buf[written..];
+        match write(&rest[..rest.len().min(GIBI)]) {
+            Ok(n) => written += n,
+            Err(libc::EINTR) => {}
+            Err(_) => return,
         }
     }
 }
@@ -573,4 +573,25 @@ fn from_raw_os_error(code: c_int) -> io::Error {
 
 fn check_int_return(ret: libc::c_int) -> io::Result<libc::c_int> {
     if ret < 0 { Err(last_os_error()) } else { Ok(ret) }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_short_write_resumes_where_it_stopped() {
+        let mut out = Vec::new();
+        let mut calls = 0;
+        write_all(b"\x1b]52;c;aGVsbG8=\x1b\\", |w| {
+            calls += 1;
+            if calls == 2 {
+                return Err(libc::EINTR);
+            }
+            let n = w.len().min(3);
+            out.extend_from_slice(&w[..n]);
+            Ok(n)
+        });
+        assert_eq!(out, b"\x1b]52;c;aGVsbG8=\x1b\\");
+    }
 }
