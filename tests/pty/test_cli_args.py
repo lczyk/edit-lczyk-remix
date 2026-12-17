@@ -172,9 +172,11 @@ def a_narrow_terminal_gets_its_rail_width_from_the_start():
                    "the opening layout did not fit the lines to the one-cell rail")
             mark = ed.mark()
             pause(0.6)
-            # a late rail waits for a frame, so give it one
-            ed.send(b"\x1b")
+            # a late rail waits for a frame, so give it one: a step right,
+            # which repaints the status and nothing else
+            ed.send(b"\x1b[C")
             late = ed.plain_since(mark)
+            expect(b"100:2" in late, f"no frame after the key: {late[-120:]!r}")
             expect(b"L09" not in late, f"the text was laid out again: {late[:120]!r}")
 
 
