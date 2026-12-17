@@ -189,13 +189,26 @@ def a_scroll_right_read_with_a_scroll_down_sees_the_new_rows():
 
 
 @test
-def toggling_wrap_keeps_the_top_line():
+def toggling_wrap_keeps_the_top_line_and_the_selection():
+    import base64
+
+    from framework import primary
+
     with tempfile.TemporaryDirectory() as d:
         path = os.path.join(d, "rows.txt")
-        _write(path, ["row %03d" % i for i in range(1, 101)])
+        # the first line wraps, so rows and lines differ above the top line
+        _write(path, ["row 001 " + "x" * 100] + ["row %03d" % i for i in range(2, 101)])
         with Edit(["--eat", "--color", "never", "--wrap", "never", path], cols=40, rows=10) as ed:
             for _ in range(30):
                 ed.send(b"j", settle=0.02)
-            ed.send(b"w")
-            rows = re.findall(rb"row (\d{3})", ed.screen())
-            expect(rows[:1] == [b"031"], f"w moved the view: {rows[:2]!r}")
+            ed.send(primary("a"))
+            for state in ("on", "off"):
+                ed.send(b"w")
+                # a selection shows its spaces as middle dots
+                rows = re.findall(rb"row(?: |\xc2\xb7)(\d{3})", ed.screen())
+                expect(rows[:1] == [b"031"], f"w ({state}) moved the view: {rows[:2]!r}")
+            mark = ed.mark()
+            ed.send(primary("c"))
+            copied = re.search(rb"\x1b]52;c;([A-Za-z0-9+/=]*)", ed.buf[mark:])
+            expect(copied and b"row 100" in base64.b64decode(copied.group(1)),
+                   "w dropped the selection")

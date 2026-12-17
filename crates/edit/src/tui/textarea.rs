@@ -10,6 +10,7 @@
 //! calls on the underlying `TextBuffer`.
 
 use super::*;
+use crate::buffer::TopRow;
 
 impl Tui {
     /// Renders the body of a `NodeContent::Textarea` node into the
@@ -323,7 +324,7 @@ impl Context<'_, '_> {
                 let scroll_delta_x;
                 let scroll_delta_y;
                 let scroll_to_tail;
-                let scroll_cursor_to_top;
+                let top_row;
                 let scroll_bound_to_tail;
                 {
                     let mut tb = content.buffer.borrow_mut();
@@ -336,7 +337,7 @@ impl Context<'_, '_> {
                     scroll_delta_x = tb.take_scroll_delta_x_request();
                     scroll_delta_y = tb.take_scroll_delta_y_request();
                     scroll_to_tail = tb.take_scroll_to_tail_request();
-                    scroll_cursor_to_top = tb.take_scroll_cursor_to_top_request();
+                    top_row = tb.take_top_row_request();
                     scroll_bound_to_tail = tb.take_scroll_bound_to_tail_request();
                 }
 
@@ -349,14 +350,18 @@ impl Context<'_, '_> {
                     // the reader's and stays put.
                     let lines = content.buffer.borrow().visual_line_count();
                     content.scroll_offset.y = (lines - node_prev.inner.height()).max(0);
-                } else if scroll_cursor_to_top {
+                } else if let Some(top) = top_row {
                     // Near the end the last line stops at the bottom edge
                     // rather than leaving blank rows below it.
                     let tb = content.buffer.borrow();
                     let tail = (tb.visual_line_count() - node_prev.inner.height()).max(0);
-                    // The caret's row, not the cursor's: at a wrap boundary
-                    // the caret is drawn at the start of the next row.
-                    content.scroll_offset.y = tb.caret_visual_pos().y.min(tail);
+                    let row = match top {
+                        // The caret's row, not the cursor's: at a wrap
+                        // boundary the caret is drawn at the next row's start.
+                        TopRow::Caret => tb.caret_visual_pos().y,
+                        TopRow::Line(y) => tb.resolve_logical_pos(Point { x: 0, y }).y,
+                    };
+                    content.scroll_offset.y = row.min(tail);
                 } else if scroll_bound_to_tail {
                     let lines = content.buffer.borrow().visual_line_count();
                     let tail = (lines - node_prev.inner.height()).max(0);

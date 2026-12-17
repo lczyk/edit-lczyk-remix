@@ -383,6 +383,15 @@ pub type TextBufferCell = SemiRefCell<TextBuffer>;
 /// the given text buffer(s) until after the layout process.
 pub type RcTextBuffer = Rc<TextBufferCell>;
 
+/// What [`TextBuffer::request_top_row`] puts on the viewport's top edge.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum TopRow {
+    /// The row the caret is drawn on.
+    Caret,
+    /// The first row of a logical line.
+    Line(CoordType),
+}
+
 /// A text buffer for a text editor.
 pub struct TextBuffer {
     buffer: GapBuffer,
@@ -439,7 +448,7 @@ pub struct TextBuffer {
     wants_scroll_delta_x: CoordType,
     wants_scroll_delta_y: CoordType,
     wants_scroll_to_tail: bool,
-    wants_scroll_cursor_to_top: bool,
+    wants_top_row: Option<TopRow>,
     wants_scroll_bound_to_tail: bool,
 
     /// Indexed by logical line `y`. Empty means "no marks". May be shorter
@@ -529,7 +538,7 @@ impl TextBuffer {
             wants_scroll_delta_x: 0,
             wants_scroll_delta_y: 0,
             wants_scroll_to_tail: false,
-            wants_scroll_cursor_to_top: false,
+            wants_top_row: None,
             wants_scroll_bound_to_tail: false,
 
             gutter_marks: Vec::new(),
@@ -785,6 +794,11 @@ impl TextBuffer {
         (c.logical_pos, c.visual_pos)
     }
 
+    /// The visual position of logical `pos`, without moving the cursor.
+    pub fn resolve_logical_pos(&self, pos: Point) -> Point {
+        self.cursor_move_to_logical_internal(self.cursor, pos).visual_pos
+    }
+
     /// Byte offset of the cursor inside the buffer.
     pub fn cursor_offset(&self) -> usize {
         self.cursor.offset
@@ -878,16 +892,17 @@ impl TextBuffer {
         mem::take(&mut self.wants_scroll_to_tail)
     }
 
-    /// Ask the TUI system to put the cursor's row on the top edge of the
-    /// viewport. Resolved once the textarea knows its width, so it lands on
-    /// the right row with wrap on.
-    pub fn request_scroll_cursor_to_top(&mut self) {
-        self.wants_scroll_cursor_to_top = true;
+    /// Ask the TUI system to put `row` on the top edge of the viewport.
+    /// Resolved once the textarea knows its width, so it lands on the right
+    /// row with wrap on, and near the end the last line stops at the bottom
+    /// edge rather than leaving blank rows below it.
+    pub fn request_top_row(&mut self, row: TopRow) {
+        self.wants_top_row = Some(row);
     }
 
-    /// For the TUI code to retrieve a prior [`TextBuffer::request_scroll_cursor_to_top()`] request.
-    pub fn take_scroll_cursor_to_top_request(&mut self) -> bool {
-        mem::take(&mut self.wants_scroll_cursor_to_top)
+    /// For the TUI code to retrieve a prior [`TextBuffer::request_top_row()`] request.
+    pub fn take_top_row_request(&mut self) -> Option<TopRow> {
+        self.wants_top_row.take()
     }
 
     /// Ask the TUI system to pull the viewport back if it runs past the

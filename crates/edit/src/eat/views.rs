@@ -18,7 +18,7 @@ use std::time::{Duration, Instant};
 
 use lsh::runtime::Language;
 
-use crate::buffer::{RcTextBuffer, TextBuffer};
+use crate::buffer::{RcTextBuffer, TextBuffer, TopRow};
 use crate::eat::source::{Content, Load, Probe, Source};
 use crate::eat::viewer::{self, ViewerKey};
 use crate::helpers::CoordType;
@@ -159,8 +159,7 @@ pub(crate) fn run_snapshot(
                     let mut b = buf.borrow_mut();
                     let (top, _) = b.resolve_visual_pos(Point { x: 0, y: top_row });
                     b.set_word_wrap(wrap);
-                    b.cursor_move_to_logical(Point { x: 0, y: top.y });
-                    b.request_scroll_cursor_to_top();
+                    b.request_top_row(TopRow::Line(top.y));
                     ctx.needs_rerender();
                 }
                 // A load already in flight is the reload; nothing more.

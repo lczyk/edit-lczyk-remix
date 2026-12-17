@@ -132,7 +132,7 @@ impl Document {
             tb.read_file(file)?;
             if let Some(goto) = goto {
                 tb.cursor_move_to_logical(goto);
-                tb.request_scroll_cursor_to_top();
+                tb.request_top_row(edit::buffer::TopRow::Caret);
             }
             tb.set_read_only(read_only);
         }
