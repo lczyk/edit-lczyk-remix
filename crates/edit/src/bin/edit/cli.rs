@@ -30,7 +30,6 @@ const KNOWN_QUIRKS: &[polyflag::KnownToken] = &[
     polyflag::token!(default "unicode"),
     polyflag::token!(default "color"; "colour"),
     polyflag::token!(default "animations"),
-    polyflag::token!(default "safe-filenames"),
     polyflag::token!("create"; "allow-create", "allowcreate"),
 ];
 
@@ -134,8 +133,7 @@ pub(crate) fn parse_args() -> Parsed {
                 let arg = arg.to_string_lossy();
                 return usage_error(format_args!(
                     "unknown option {arg:?}\n\
-                     try 'edit --help', or 'edit --quirks=-safe-filenames -- {arg}' to open a \
-                     file with that name"
+                     try 'edit --help', or 'edit -- {arg}' to open a file with that name"
                 ));
             }
         }
@@ -166,14 +164,10 @@ pub(crate) fn parse_args() -> Parsed {
 
 /// The editor as reached from eat's viewer: no command line of its own, so
 /// only `EDIT_QUIRKS` and the defaults apply. The path is the one eat had
-/// open, taken literally. Its name is not vetted: the check guards against
-/// a surprising name typed on a command line, and this file is already open.
+/// open, taken literally.
 pub(crate) fn handoff(path: PathBuf, goto: Point) -> Parsed {
     match env_quirks() {
-        Ok(mut quirks) => {
-            quirks.remove("safe-filenames");
-            launch(&quirks, Launch { path, goto: Some(goto) })
-        }
+        Ok(quirks) => launch(&quirks, Launch { path, goto: Some(goto) }),
         Err(exit) => exit,
     }
 }
@@ -225,14 +219,6 @@ fn launch(quirks: &HashSet<&'static str>, launch: Launch) -> Parsed {
     };
     if path.is_dir() {
         eprintln!("edit: {}: Is a directory", path.display());
-        return Parsed::Exit(ExitCode::FAILURE);
-    }
-    // Refuse weird filenames (see [`is_safe_filename`]). Catches creation of
-    // new files with surprising names and rare-but-real existing files with
-    // weird names (e.g. left behind by a buggy tool).
-    let name = path.file_name().map(|s| s.to_string_lossy()).unwrap_or_default();
-    if quirks.contains("safe-filenames") && !is_safe_filename(&name) {
-        eprintln!("edit: refusing filename {name:?}\npass `--quirks=-safe-filenames` to allow");
         return Parsed::Exit(ExitCode::FAILURE);
     }
     // edit never creates directories regardless of this quirk.
@@ -297,43 +283,6 @@ fn parse_filename_goto(path: &Path) -> (&Path, Option<Point>) {
     (path, Some(goto))
 }
 
-/// Safe-filename gate. A filename must:
-/// - be non-empty.
-/// - not be `.` or `..` (those name directories, not files).
-/// - have at most one leading dot (`.gitignore` ok, `..tilde` not).
-/// - not start with `-` (would be confused with a cli flag downstream).
-/// - contain at least one ASCII letter (`123` is weird).
-/// - be ASCII only (no unicode -- emoji, accented chars, CJK are weird).
-/// - have a stem from `[A-Za-z0-9_+-]` and only alphanumeric extension
-///   parts. Splitting on `.` after stripping any single leading dot:
-///   the first segment is the stem; the rest are extensions and must be
-///   plain alphanumerics (so `foo.tar.gz` is fine, `foo.b-c~d` is not).
-///
-/// Disable with `--quirks=-safe-filenames`.
-fn is_safe_filename(name: &str) -> bool {
-    if name.is_empty() || name == "." || name == ".." || name.starts_with('-') {
-        return false;
-    }
-    if name.starts_with("..") {
-        return false;
-    }
-    if !name.bytes().any(|b| b.is_ascii_alphabetic()) {
-        return false;
-    }
-
-    let body = name.strip_prefix('.').unwrap_or(name);
-    let mut parts = body.split('.');
-    let Some(stem) = parts.next() else {
-        return false;
-    };
-    if stem.is_empty()
-        || !stem.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-' | b'+'))
-    {
-        return false;
-    }
-    parts.all(|ext| !ext.is_empty() && ext.bytes().all(|b| b.is_ascii_alphanumeric()))
-}
-
 /// Render a comma-separated list of accepted quirk spellings for use in
 /// error messages. Canonicals are listed with any non-`Hidden` aliases
 /// shown parenthetically -- `--quirks=` accepts both forms.
@@ -383,8 +332,8 @@ fn help_text() -> String {
         "                     Use --list-languages=FORMAT or -L=FORMAT to pick.\n",
         "    --               End of options. Subsequent arguments are treated as\n",
         "                     file names even if they start with `-`.\n",
-        "                     Example: `edit --quirks=-safe-filenames -- --version`\n",
-        "                     opens a file called `--version` (the name needs the quirk).\n",
+        "                     Example: `edit -- --version` opens a file called\n",
+        "                     `--version`.\n",
         "    --quirks=LIST    Comma-separated toggles. `NAME` enables, `-NAME` disables.\n",
         "                     Defaults shown in [brackets]. Known quirks:\n",
         "                       [on]  unicode        -- render UI with unicode glyphs\n",
@@ -397,13 +346,6 @@ fn help_text() -> String {
         "                                              logic stays instant when disabled;\n",
         "                                              only visible interpolation is\n",
         "                                              suppressed.\n",
-        "                       [on]  safe-filenames -- refuse weird filenames. names\n",
-        "                                              must be ASCII-only, contain a\n",
-        "                                              letter, not start with `-`, have\n",
-        "                                              at most one leading dot, not be\n",
-        "                                              `.` or `..`; stem is [A-Za-z0-9_+-],\n",
-        "                                              extension(s) alphanumeric only.\n",
-        "                                              disable to permit weird names.\n",
         "                       [off] create         -- allow creating new files. without\n",
         "                                              this, edit refuses to open / save a\n",
         "                                              missing path. edit never creates\n",
@@ -460,63 +402,5 @@ mod tests {
         assert_eq!(parse("1:a"), ("1:a", None));
         assert_eq!(parse("file.txt:10"), ("file.txt", Some(Point { x: 0, y: 9 })));
         assert_eq!(parse("file.txt:10:5"), ("file.txt", Some(Point { x: 4, y: 9 })));
-    }
-
-    #[test]
-    fn safe_filenames_accepted() {
-        for name in [
-            "foo",
-            "foo.txt",
-            "Foo_Bar.tar.gz",
-            "_underscore",
-            "v2",
-            "1.txt",
-            "foo+bar.tar.gz",
-            "my-file_v2.tar.gz",
-            ".gitignore",
-            ".env.local",
-        ] {
-            assert!(is_safe_filename(name), "expected {name:?} to be safe");
-        }
-    }
-
-    #[test]
-    fn unsafe_filenames_rejected() {
-        for name in [
-            "",
-            ".",
-            "..",
-            "...foo",
-            "..tilde",
-            "tilde~mid",
-            "trailing~",
-            "foo.b-c_d",
-            "foo..txt",
-            "-leading-dash.txt",
-            "--double-dash",
-            "with space.txt",
-            "a/b",
-            "a\\b",
-            "foo:bar",
-            "foo\"bar",
-            "foo|bar",
-            "foo$bar",
-            "foo#bar",
-            "foo,bar",
-            "foo(bar)",
-            "key=value.conf",
-            "user@host.txt",
-            "0123",
-            "42",
-            "h\u{e9}llo.txt",                   // hello with an acute e
-            "r\u{e9}sum\u{e9}.pdf",             // resume with acutes
-            "\u{444}\u{430}\u{439}\u{43b}.txt", // cyrillic
-            "\u{4f60}\u{597d}.md",              // cjk
-            "rocket\u{1f680}.txt",              // emoji
-            "\u{1f480}",                        // emoji
-            "newline\n",
-        ] {
-            assert!(!is_safe_filename(name), "expected {name:?} to be unsafe");
-        }
     }
 }

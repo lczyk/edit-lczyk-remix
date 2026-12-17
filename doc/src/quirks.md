@@ -2,7 +2,7 @@
 
 `--quirks=LIST` is `edit`'s toggle for behaviour switches. Each quirk has a positive canonical name and a default polarity. Two flavours:
 
-- on-by-default guard rails / nice defaults (`safe-filenames`, `unicode`, `color`, `animations`). Disable with `--quirks=-NAME`.
+- on-by-default guard rails / nice defaults (`unicode`, `color`, `animations`). Disable with `--quirks=-NAME`.
 - off-by-default opt-ins (`create`). Enable with `--quirks=NAME`.
 
 ## Syntax
@@ -32,19 +32,6 @@ Use it for "always-on for this shell session" overrides without touching every i
 
 ## Known quirks
 
-### `safe-filenames` (on by default)
-
-By default `edit` refuses filenames that don't pass [`is_safe_filename`]. The rule:
-
-- non-empty, not `.` or `..`.
-- at most one leading dot (`.gitignore` ok, `..tilde` not).
-- does not start with `-` (would collide with cli flags downstream).
-- contains at least one ASCII letter (`123` is weird).
-- ASCII only (no emoji / accented chars / CJK).
-- stem is `[A-Za-z0-9_+-]`; extension parts are alphanumeric only. So `foo.tar.gz` is fine, `foo.b-c~d` is not.
-
-Catches two cases: accidental creation of a surprising new name, and rare-but-real existing files left behind by buggy tools. Pass `--quirks=-safe-filenames` to skip the gate.
-
 ### `create` (off by default)
 
 By default `edit` refuses to open a path that does not exist, and refuses to save into a missing file. Pass `--quirks=create` to opt into create-on-open / create-on-save. Even with the quirk on, `edit` never creates parent directories -- a missing parent always errors. Aliases: `allow-create`, `allowcreate`.
@@ -61,4 +48,3 @@ SGR colour escapes. Pass `--quirks=-color` to suppress all colour while keeping 
 
 Cursor / scroll / floater motion. Pass `--quirks=-animations` to disable visible interpolation; logic stays instant.
 
-[`is_safe_filename`]: https://github.com/lczyk/edit-lczyk-remix/blob/lczyk-remix/crates/edit/src/bin/edit/cli.rs

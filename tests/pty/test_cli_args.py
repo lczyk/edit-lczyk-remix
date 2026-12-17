@@ -40,7 +40,7 @@ def existing_file_named_like_a_goto_opens_as_is():
     with tempfile.TemporaryDirectory() as tmp:
         with open(os.path.join(tmp, "notes:2"), "w") as f:
             f.write("literal colon file\n")
-        with Edit(["--quirks=-safe-filenames", "notes:2"], cols=60, rows=10, cwd=tmp) as ed:
+        with Edit(["notes:2"], cols=60, rows=10, cwd=tmp) as ed:
             expect(b"literal colon file" in ed.screen(), "the file named notes:2 was not opened")
 
 
@@ -87,7 +87,7 @@ def a_dangling_symlink_named_like_a_goto_is_not_a_goto():
         with open(os.path.join(tmp, "notes"), "w") as f:
             f.write("the real notes\n")
         os.symlink(os.path.join(tmp, "nowhere"), os.path.join(tmp, "notes:2"))
-        rc, _out, err = _run_cli(["--quirks=-safe-filenames", "notes:2"], cwd=tmp)
+        rc, _out, err = _run_cli(["notes:2"], cwd=tmp)
         expect(rc != 0, f"expected a refusal, got exit {rc}")
         expect(b"refusing to create" in err, f"expected a create refusal, got: {err!r}")
 
@@ -110,7 +110,8 @@ def a_name_that_is_not_utf8_is_refused_cleanly():
            f"eat: {proc.stderr!r}")
     proc = subprocess.run([EDIT_BIN, bad], capture_output=True, timeout=5)
     expect(proc.returncode == 1, f"edit: expected exit code 1, got {proc.returncode}")
-    expect('refusing filename "x\ufffdy"'.encode() in proc.stderr, f"edit: {proc.stderr!r}")
+    expect(b"refusing to create" in proc.stderr and b"panicked" not in proc.stderr,
+           f"edit: {proc.stderr!r}")
 
 
 @test
