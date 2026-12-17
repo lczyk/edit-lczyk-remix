@@ -200,6 +200,7 @@ def a_probe_reply_cut_off_midway_still_gets_the_editor():
         with open(os.path.join(tmp, "notes.txt"), "w") as f:
             f.write("hello\n")
         with Edit(["notes.txt"], cols=60, rows=10, cwd=tmp, answer_probe=False) as ed:
+            expect(ed.wait_probe(0), "the editor exited before probing")
             os.write(ed.fd, b"\x1b]10;rgb:ff/")
             deadline = time.monotonic() + 8
             while b"hello" not in ed.plain and time.monotonic() < deadline:

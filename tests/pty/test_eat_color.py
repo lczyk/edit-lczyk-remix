@@ -17,10 +17,13 @@ def color_never_paints_without_colour():
         colour = re.compile(rb"\x1b\[[0-9;]*(?:38|48)[;:][0-9;:]*m|\x1b\[[0-9;]*(?:3|4|9|10)[0-7]m")
         with Edit(["--eat", "--color", "always", path], cols=60, rows=10) as ed:
             expect(colour.search(ed.buf), "setup: --color always painted no colour")
-        with Edit(["--eat", "--color", "never", path], cols=60, rows=10) as ed:
-            ed.screen()
-            found = colour.search(ed.buf)
-            expect(found is None, f"--color never painted colour: {found and found.group(0)!r}")
+        for argv, env in ((["--color", "never"], None), ([], {"NO_COLOR": "1"})):
+            with Edit(["--eat"] + argv + ["main.rs"], cols=60, rows=10, env=env, cwd=d) as ed:
+                screen = ed.screen()
+                expect(b"main.rs @" in screen and b"fn main()" in screen,
+                       f"{argv or env}: the viewer did not come up: {screen[-200:]!r}")
+                found = colour.search(ed.buf)
+                expect(found is None, f"{argv or env} painted colour: {found and found.group(0)!r}")
 
 
 @test

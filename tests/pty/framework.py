@@ -335,6 +335,17 @@ class Edit:
         if self.answer_probe_at_spawn:
             self.answer_probe(0, self.ambiguous_width)
 
+    def wait_probe(self, mark: int) -> bool:
+        """Read until the terminal probe written after `mark` is out. False if
+        the child exited first."""
+        deadline = time.monotonic() + 5.0
+        while b"\x1b[c" not in self.buf[mark:]:
+            if not self._read(0.05) and self.wait_exit(0) is not None:
+                return False
+            if time.monotonic() >= deadline:
+                raise ExpectError("no terminal probe within 5s, and the child is still running")
+        return True
+
     def answer_probe(self, mark: int, ambiguous_width: int = 1) -> None:
         """Answer the terminal probe written after `mark` once it is out, then
         read until the frame it held back has painted.
@@ -343,12 +354,8 @@ class Edit:
         frame can be read as part of the probe. A child that exits first
         (a cli error) never probes: its output is then all in `buf`.
         """
-        deadline = time.monotonic() + 5.0
-        while b"\x1b[c" not in self.buf[mark:]:
-            if not self._read(0.05) and self.wait_exit(0) is not None:
-                return
-            if time.monotonic() >= deadline:
-                raise ExpectError("no terminal probe within 5s, and the child is still running")
+        if not self.wait_probe(mark):
+            return
         for reply in probe_replies(ambiguous_width):
             try:
                 os.write(self.fd, reply)
