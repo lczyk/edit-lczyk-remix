@@ -224,8 +224,7 @@ where
         };
 
         let events = PerChar { inner: input_parser.parse(vt_parser.parse(&inp)), rest: "" };
-        if run_chunk(&mut tui, &mut draw, events).is_break() {
-            flush_on_exit(&mut tui);
+        if run_chunk(&mut tui, &mut draw, events, &mut |out| sys::write_stdout(out)).is_break() {
             return Ok(());
         }
     }
@@ -233,11 +232,35 @@ where
     Ok(())
 }
 
-/// Draw a frame per event in one read, presenting them as they go.
+/// Draw a frame per event in one read, presenting them to `out` as they go.
+/// On a break no frame is drawn, but a copy made in the last frames still
+/// goes out to the host clipboard.
 fn run_chunk<'i, F>(
     tui: &mut Tui,
     draw: &mut F,
     events: impl Iterator<Item = input::Input<'i>>,
+    out: &mut dyn FnMut(&str),
+) -> ControlFlow<()>
+where
+    F: FnMut(&mut Context) -> ControlFlow<()>,
+{
+    let flow = present_events(tui, draw, events, out);
+    if flow.is_break() {
+        let scratch = scratch_arena(None);
+        let mut copy = BString::empty();
+        flush_clipboard_to_host(&scratch, &mut copy, tui);
+        if !copy.is_empty() {
+            out(&copy);
+        }
+    }
+    flow
+}
+
+fn present_events<'i, F>(
+    tui: &mut Tui,
+    draw: &mut F,
+    events: impl Iterator<Item = input::Input<'i>>,
+    out: &mut dyn FnMut(&str),
 ) -> ControlFlow<()>
 where
     F: FnMut(&mut Context) -> ControlFlow<()>,
@@ -256,13 +279,13 @@ where
         // since a flick is dozens of wheel steps and each would repaint.
         let alone = !matches!(event, input::Input::Mouse(_));
         if alone && unpresented {
-            present(tui, draw)?;
+            present(tui, draw, out)?;
         }
         draw_one(tui, draw, Some(event))?;
         drew = true;
         unpresented = !alone;
         if alone {
-            present(tui, draw)?;
+            present(tui, draw, out)?;
         }
     }
     // A read with no events (a tick) still gets a frame. One of nothing but
@@ -272,7 +295,7 @@ where
         unpresented = true;
     }
     if unpresented {
-        present(tui, draw)?;
+        present(tui, draw, out)?;
     }
     ControlFlow::Continue(())
 }
@@ -285,8 +308,8 @@ where
     draw(&mut ctx)
 }
 
-/// Settle the layout, then render and write the frame.
-fn present<F>(tui: &mut Tui, draw: &mut F) -> ControlFlow<()>
+/// Settle the layout, then render the frame to `out`.
+fn present<F>(tui: &mut Tui, draw: &mut F, out: &mut dyn FnMut(&str)) -> ControlFlow<()>
 where
     F: FnMut(&mut Context) -> ControlFlow<()>,
 {
@@ -294,21 +317,10 @@ where
         draw_one(tui, draw, None)?;
     }
     let scratch = scratch_arena(None);
-    let mut out = tui.render(&scratch);
-    flush_clipboard_to_host(&scratch, &mut out, tui);
-    sys::write_stdout(&out);
+    let mut frame = tui.render(&scratch);
+    flush_clipboard_to_host(&scratch, &mut frame, tui);
+    out(&frame);
     ControlFlow::Continue(())
-}
-
-/// On the way out no frame is drawn, but a copy made in the last frames
-/// must still reach the host clipboard.
-fn flush_on_exit(tui: &mut Tui) {
-    let scratch = scratch_arena(None);
-    let mut out = BString::empty();
-    flush_clipboard_to_host(&scratch, &mut out, tui);
-    if !out.is_empty() {
-        sys::write_stdout(&out);
-    }
 }
 
 /// Splits each text chunk into one event per character. A mount has keys
@@ -361,6 +373,23 @@ mod tests {
             panic!("inside a mount");
         });
         assert!(caught.is_err());
+    }
+
+    #[test]
+    fn a_copy_made_as_the_draw_breaks_still_goes_out() {
+        let mut tui = Tui::new().unwrap();
+        let mut written = String::new();
+        let flow = run_chunk(
+            &mut tui,
+            &mut |ctx: &mut Context| {
+                ctx.clipboard_mut().write(b"hi".to_vec());
+                ControlFlow::Break(())
+            },
+            [input::Input::Text("q")].into_iter(),
+            &mut |out| written.push_str(out),
+        );
+        assert!(flow.is_break());
+        assert_eq!(written, "\x1b]52;c;aGk=\x1b\\");
     }
 
     #[test]
