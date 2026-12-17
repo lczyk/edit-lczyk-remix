@@ -74,16 +74,18 @@ pub(crate) fn start(argv: &[String]) -> io::Result<Run> {
 impl Run {
     /// `Some` once the command has exited and its pipes have closed, with
     /// everything it wrote. A child it left behind can hold them open past
-    /// its exit, and joining a reader then would block.
+    /// its exit, and joining a reader then would block. The pipes come
+    /// first: reaped, the child's group id could be reused while they stay
+    /// open, and dropping the run kills that group.
     pub(crate) fn poll(&mut self) -> io::Result<Option<Output>> {
-        let Some(status) = self.child.try_wait()? else {
-            return Ok(None);
-        };
         let reading =
             |h: &Option<JoinHandle<Vec<u8>>>| h.as_ref().is_some_and(|h| !h.is_finished());
         if reading(&self.stdout) || reading(&self.stderr) {
             return Ok(None);
         }
+        let Some(status) = self.child.try_wait()? else {
+            return Ok(None);
+        };
         let stdout = self.stdout.take().and_then(|h| h.join().ok()).unwrap_or_default();
         let stderr = self.stderr.take().and_then(|h| h.join().ok()).unwrap_or_default();
         Ok(Some(Output { stdout, stderr, status }))
@@ -151,8 +153,12 @@ mod tests {
         use std::time::{Duration, Instant};
 
         let mut run = start(&argv(&["sh", "-c", "sleep 1 & echo hi"])).unwrap();
-        // The shell is gone by now, the sleep it left behind is not.
-        std::thread::sleep(Duration::from_millis(200));
+        // The shell gone, the sleep it left behind not.
+        let deadline = Instant::now() + Duration::from_millis(800);
+        while run.child.try_wait().unwrap().is_none() {
+            assert!(Instant::now() < deadline, "the shell did not exit");
+            std::thread::sleep(Duration::from_millis(10));
+        }
         let t = Instant::now();
         assert!(run.poll().unwrap().is_none(), "landed before the pipes closed");
         assert!(t.elapsed() < Duration::from_millis(300), "poll blocked for {:?}", t.elapsed());
