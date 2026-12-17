@@ -10,7 +10,7 @@ import re
 import subprocess
 import tempfile
 
-from framework import EDIT_BIN, Edit, expect, test
+from framework import EDIT_BIN, Edit, expect, pause, test
 
 
 def _run_cli(argv, cwd=None, timeout=5.0):
@@ -157,3 +157,23 @@ def eat_unknown_option_is_a_usage_error():
     proc = subprocess.run([EDIT_BIN, "--eat", "--bogus"], capture_output=True, timeout=5)
     expect(proc.returncode == 2, f"expected exit code 2, got {proc.returncode}")
     expect(b"--bogus" in proc.stderr, f"expected the option named on stderr: {proc.stderr!r}")
+
+
+@test
+def a_narrow_terminal_gets_its_rail_width_from_the_start():
+    # Below 60 columns the minimap rail is one cell, not two. Sized late, the
+    # rail changes the wrap width under the opening layout, so lines that wrap
+    # at one width and fit at the other are laid out again at the next frame.
+    # `screen()` resizes, which relays out too, so this reads the raw output.
+    with tempfile.TemporaryDirectory() as tmp:
+        with open(os.path.join(tmp, "fit.txt"), "w") as f:
+            for i in range(1, 101):
+                f.write(("L%03d" % i).ljust(45, "x") + "\n")
+        with Edit(["fit.txt:100"], cols=50, rows=14, cwd=tmp) as ed:
+            ed.drain()
+            mark = ed.mark()
+            pause(0.6)
+            # a late rail waits for a frame, so give it one
+            ed.send(b"\x1b")
+            late = ed.plain_since(mark)
+            expect(b"L09" not in late, f"the text was laid out again: {late[:120]!r}")

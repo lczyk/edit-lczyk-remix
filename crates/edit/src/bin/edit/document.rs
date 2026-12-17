@@ -156,10 +156,6 @@ impl Document {
             language: Debounced::default(),
         };
         doc.apply_path_metadata();
-        // Build the minimap eagerly so the very first frame already has it.
-        // Without this the rail flips in 300ms after open (debounce window),
-        // which reads as "scrollbar shows briefly then snaps to minimap".
-        doc.minimap_refresh();
         Ok(doc)
     }
 

@@ -170,6 +170,13 @@ fn run(launch: cli::Launch) -> apperr::Result<()> {
     tui.set_modal_default_bg(floater_bg);
     tui.set_modal_default_fg(floater_fg);
 
+    // Build the minimap for the real width before the first frame. Left to
+    // the debounce, the rail would appear late and change the wrap width
+    // under the opening layout.
+    let (cols, _) = sys::get_window_size();
+    state.document.set_minimap_target_width(desired_minimap_width(cols as CoordType));
+    state.document.minimap_refresh();
+
     sys::inject_window_size_into_stdin();
 
     const GUTTER_REDIFF_DEBOUNCE: Duration = Duration::from_millis(300);
