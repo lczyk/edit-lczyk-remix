@@ -21,7 +21,7 @@ use edit::buffer::{RcTextBuffer, TextBuffer};
 use edit::framebuffer::IndexedColor;
 use edit::helpers::Point;
 use edit::lsh::{Language, PLAIN, resolve};
-use edit::{path, sys, watch};
+use edit::{sys, watch};
 
 use gutter::gutter_diff::{self, BaselineState};
 
@@ -110,11 +110,15 @@ impl Document {
     /// Opens the file at `path` into a new document, with the cursor at
     /// `goto` on the top row of the viewport.
     pub fn open(path: &Path, goto: Option<Point>) -> apperr::Result<Self> {
-        let path = path::normalize(path);
+        // Absolute so a later cwd can't move it, but `..` is left for the
+        // kernel: resolving it by hand is wrong past a symlink.
+        let path = std::path::absolute(path)?;
 
+        // The cli refuses a missing path without the quirk; a file deleted
+        // since then must not quietly become a new one.
         let mut file = match File::open(&path) {
             Ok(file) => Some(file),
-            Err(err) if err.kind() == io::ErrorKind::NotFound => None,
+            Err(err) if err.kind() == io::ErrorKind::NotFound && allow_create() => None,
             Err(err) => return Err(err.into()),
         };
 

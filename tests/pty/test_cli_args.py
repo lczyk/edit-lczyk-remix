@@ -62,3 +62,28 @@ def goto_near_the_end_keeps_the_last_page_full():
         with Edit(["long.txt:99"], cols=40, rows=12, cwd=tmp) as ed:
             rows = re.findall(rb"row (\d{3})", ed.screen())
             expect(b"099" in rows and len(rows) >= 8, f"last page not full: {rows!r}")
+
+
+@test
+def a_parent_relative_path_opens_the_parent_file():
+    with tempfile.TemporaryDirectory() as tmp:
+        child = os.path.join(tmp, "child")
+        os.mkdir(child)
+        with open(os.path.join(tmp, "notes.txt"), "w") as f:
+            f.write("the parent file\n")
+        with open(os.path.join(child, "notes.txt"), "w") as f:
+            f.write("the child file\n")
+        with Edit(["../notes.txt"], cols=60, rows=10, cwd=child) as ed:
+            screen = ed.screen()
+            expect(b"the parent file" in screen, f"../notes.txt opened the wrong file: {screen!r}")
+
+
+@test
+def a_dangling_symlink_named_like_a_goto_is_not_a_goto():
+    with tempfile.TemporaryDirectory() as tmp:
+        with open(os.path.join(tmp, "notes"), "w") as f:
+            f.write("the real notes\n")
+        os.symlink(os.path.join(tmp, "nowhere"), os.path.join(tmp, "notes:2"))
+        rc, _out, err = _run_cli(["--quirks=-safe-filenames", "notes:2"], cwd=tmp)
+        expect(rc != 0, f"expected a refusal, got exit {rc}")
+        expect(b"refusing to create" in err, f"expected a create refusal, got: {err!r}")

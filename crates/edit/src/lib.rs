@@ -22,7 +22,6 @@ pub mod lsh;
 pub mod mount;
 pub mod oklab;
 pub mod paint;
-pub mod path;
 pub mod sys;
 pub mod term;
 pub mod tui;

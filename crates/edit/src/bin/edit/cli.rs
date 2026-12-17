@@ -152,8 +152,10 @@ pub(crate) fn parse_args() -> Parsed {
     };
 
     // A path that exists is taken as it stands: a file named `x:5` is not
-    // `x` at line 5.
-    let (path, goto) = if raw.exists() {
+    // `x` at line 5. A dangling symlink exists too.
+    let exists =
+        !matches!(raw.symlink_metadata(), Err(e) if e.kind() == std::io::ErrorKind::NotFound);
+    let (path, goto) = if exists {
         (raw, None)
     } else {
         let (p, goto) = parse_filename_goto(&raw);
