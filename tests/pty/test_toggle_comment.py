@@ -58,3 +58,19 @@ def two_toggles_undo_individually():
         frame = _frame_after(ed)
         expect(b"// Line comment" in frame,
                f"second undo did not restore comment: {frame[:300]!r}")
+
+
+@test
+def a_file_without_comment_syntax_says_so():
+    import os
+    import tempfile
+
+    with tempfile.TemporaryDirectory() as d:
+        path = os.path.join(d, "notes.txt")
+        with open(path, "w") as f:
+            f.write("plain words\n")
+        with Edit([path]) as ed:
+            ed.send(TOGGLE_COMMENT)
+            screen = ed.screen()
+            expect(b"plain words" in screen, "the text changed")
+            expect(b"no comment syntax" in screen, "toggling said nothing")

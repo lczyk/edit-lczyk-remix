@@ -487,8 +487,6 @@ fn handle_global_shortcuts(ctx: &mut Context, state: &mut State) {
 }
 
 fn toggle_line_comment(state: &mut State) {
-    // TODO: when we have a user-facing warning/toast system, surface a
-    // "no comment syntax for this file" hint instead of silent noop.
     let lang = state.document.buffer.borrow().language();
     let line_tok = lang.line_comment;
     let block_tok = lang.block_comment;
@@ -496,6 +494,8 @@ fn toggle_line_comment(state: &mut State) {
         state.document.buffer.borrow_mut().toggle_line_comment(tok);
     } else if let Some((open, close)) = block_tok {
         state.document.buffer.borrow_mut().toggle_per_line_block_comment(open, close);
+    } else {
+        state::push_warning("no comment syntax for this file");
     }
 }
 
