@@ -96,16 +96,13 @@ pub fn setup(
         "\x1b[c",
     ));
 
-    let mut indexed_colors = fallback_palette;
-    let mut ambiguous_width = 1;
-    let mut done = false;
-    let mut osc_buffer = String::new();
+    let mut probe = Probe::new(fallback_palette);
 
     // Generous: a lone ESC at this point almost certainly came from a VT
     // response, not a keypress. A terminal that never answers gets the
     // fallbacks once it runs out, rather than a hang in raw mode.
     let deadline = Instant::now() + Duration::from_secs(3);
-    while !done {
+    while !probe.done {
         let scratch = scratch_arena(None);
         let left = deadline.saturating_duration_since(Instant::now());
         if left.is_zero() {
@@ -119,69 +116,107 @@ pub fn setup(
 
         let mut vt_stream = vt_parser.parse(&input);
         while let Some(token) = vt_stream.next() {
-            match token {
-                vt::Token::Csi(csi) => match csi.final_byte {
-                    'c' => done = true,
-                    // CPR (Cursor Position Report) response.
-                    'R' => ambiguous_width = (csi.params[1] as CoordType - 1).clamp(1, 2),
-                    _ => {}
-                },
-                vt::Token::Osc { mut data, partial } => {
-                    if partial {
-                        osc_buffer.push_str(data);
-                        continue;
-                    }
-                    if !osc_buffer.is_empty() {
-                        osc_buffer.push_str(data);
-                        data = &osc_buffer;
-                    }
-
-                    let mut splits = data.split_terminator(';');
-
-                    let color = match splits.next().unwrap_or("") {
-                        // `4;<color>;rgb:<r>/<g>/<b>`
-                        "4" => match splits.next().unwrap_or("").parse::<usize>() {
-                            Ok(val) if val < 16 => &mut indexed_colors[val],
-                            _ => continue,
-                        },
-                        // `10;rgb:<r>/<g>/<b>`
-                        "10" => &mut indexed_colors[IndexedColor::Foreground as usize],
-                        // `11;rgb:<r>/<g>/<b>`
-                        "11" => &mut indexed_colors[IndexedColor::Background as usize],
-                        _ => continue,
-                    };
-
-                    let color_param = splits.next().unwrap_or("");
-                    if !color_param.starts_with("rgb:") {
-                        continue;
-                    }
-
-                    let mut iter = color_param[4..].split_terminator('/');
-                    let rgb_parts = [(); 3].map(|_| iter.next().unwrap_or("0"));
-                    let mut rgb = 0;
-
-                    for part in rgb_parts {
-                        if part.len() == 2 || part.len() == 4 {
-                            let Ok(mut val) = usize::from_str_radix(part, 16) else {
-                                continue;
-                            };
-                            if part.len() == 4 {
-                                // Round from 16 bits to 8 bits.
-                                val = (val * 0xff + 0x7fff) / 0xffff;
-                            }
-                            rgb = (rgb >> 8) | ((val as u32) << 16);
-                        }
-                    }
-
-                    *color = StraightRgba::from_le(rgb | 0xff000000);
-                    osc_buffer.clear();
-                }
-                _ => {}
-            }
+            probe.feed(token);
         }
     }
 
-    (TerminalProbe { indexed_colors, ambiguous_width }, RestoreModes(()))
+    (
+        TerminalProbe {
+            indexed_colors: probe.indexed_colors,
+            ambiguous_width: probe.ambiguous_width,
+        },
+        RestoreModes(()),
+    )
+}
+
+/// What the replies have said so far.
+struct Probe {
+    indexed_colors: [StraightRgba; INDEXED_COLORS_COUNT],
+    ambiguous_width: CoordType,
+    done: bool,
+    /// An OSC reply that arrived in pieces.
+    osc_buffer: String,
+}
+
+impl Probe {
+    fn new(fallback_palette: [StraightRgba; INDEXED_COLORS_COUNT]) -> Self {
+        Self {
+            indexed_colors: fallback_palette,
+            ambiguous_width: 1,
+            done: false,
+            osc_buffer: String::new(),
+        }
+    }
+
+    fn feed(&mut self, token: vt::Token) {
+        match token {
+            vt::Token::Csi(csi) => match csi.final_byte {
+                'c' => self.done = true,
+                // CPR (Cursor Position Report) response.
+                'R' => self.ambiguous_width = (csi.params[1] as CoordType - 1).clamp(1, 2),
+                _ => {}
+            },
+            vt::Token::Osc { data, partial } => {
+                if partial {
+                    self.osc_buffer.push_str(data);
+                    return;
+                }
+                // Taken before it is judged, so a reply rejected below does
+                // not prefix the next one.
+                let joined;
+                let data = if self.osc_buffer.is_empty() {
+                    data
+                } else {
+                    self.osc_buffer.push_str(data);
+                    joined = std::mem::take(&mut self.osc_buffer);
+                    &joined
+                };
+                self.osc_color(data);
+            }
+            _ => {}
+        }
+    }
+
+    fn osc_color(&mut self, data: &str) {
+        let mut splits = data.split_terminator(';');
+
+        let color = match splits.next().unwrap_or("") {
+            // `4;<color>;rgb:<r>/<g>/<b>`
+            "4" => match splits.next().unwrap_or("").parse::<usize>() {
+                Ok(val) if val < 16 => &mut self.indexed_colors[val],
+                _ => return,
+            },
+            // `10;rgb:<r>/<g>/<b>`
+            "10" => &mut self.indexed_colors[IndexedColor::Foreground as usize],
+            // `11;rgb:<r>/<g>/<b>`
+            "11" => &mut self.indexed_colors[IndexedColor::Background as usize],
+            _ => return,
+        };
+
+        let color_param = splits.next().unwrap_or("");
+        if !color_param.starts_with("rgb:") {
+            return;
+        }
+
+        let mut iter = color_param[4..].split_terminator('/');
+        let rgb_parts = [(); 3].map(|_| iter.next().unwrap_or("0"));
+        let mut rgb = 0;
+
+        for part in rgb_parts {
+            if part.len() == 2 || part.len() == 4 {
+                let Ok(mut val) = usize::from_str_radix(part, 16) else {
+                    continue;
+                };
+                if part.len() == 4 {
+                    // Round from 16 bits to 8 bits.
+                    val = (val * 0xff + 0x7fff) / 0xffff;
+                }
+                rgb = (rgb >> 8) | ((val as u32) << 16);
+            }
+        }
+
+        *color = StraightRgba::from_le(rgb | 0xff000000);
+    }
 }
 
 #[cfg(test)]
@@ -193,5 +228,15 @@ mod tests {
         MODES_SET.store(true, Ordering::Relaxed);
         assert!(take_restore().is_some_and(|s| s.starts_with("\x1b[<u")));
         assert_eq!(take_restore(), None);
+    }
+
+    #[test]
+    fn a_rejected_split_reply_does_not_prefix_the_next() {
+        let mut probe = Probe::new(crate::framebuffer::DEFAULT_THEME);
+        probe.feed(vt::Token::Osc { data: "99;rgb:", partial: true });
+        probe.feed(vt::Token::Osc { data: "0/0/0", partial: false });
+        probe.feed(vt::Token::Osc { data: "11;rgb:12/34/56", partial: false });
+        let bg = probe.indexed_colors[IndexedColor::Background as usize];
+        assert_eq!(bg, StraightRgba::from_le(0xff563412));
     }
 }
