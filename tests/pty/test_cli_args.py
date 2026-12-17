@@ -108,4 +108,5 @@ def a_name_that_is_not_utf8_is_refused_cleanly():
     expect(b"not valid utf-8" in proc.stderr and b"panicked" not in proc.stderr,
            f"eat: {proc.stderr!r}")
     proc = subprocess.run([EDIT_BIN, bad], capture_output=True, timeout=5)
-    expect(b'refusing filename ""' not in proc.stderr, f"edit: {proc.stderr!r}")
+    expect(proc.returncode == 1, f"edit: expected exit code 1, got {proc.returncode}")
+    expect('refusing filename "x\ufffdy"'.encode() in proc.stderr, f"edit: {proc.stderr!r}")

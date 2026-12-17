@@ -122,6 +122,9 @@ def the_editor_measures_at_its_own_probed_width():
         with open(path, "w") as f:
             f.write("\u00a7" * 30 + "END\n")
         with Edit(["--eat", "--color", "never", path], cols=50, rows=10, ambiguous_width=2) as ed:
+            viewer = ed.screen().decode("utf-8", "replace")
+            expect("END" in viewer and "\u00a7" * 30 + "END" not in viewer,
+                   "the viewer did not wrap at its own width of two")
             ed.send(b"e")
             ed.send(b"".join(probe_replies(1)))
             screen = ed.screen().decode("utf-8", "replace")

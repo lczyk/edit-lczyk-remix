@@ -50,10 +50,11 @@ _HERE = os.path.dirname(os.path.abspath(__file__))
 _REPO_ROOT = os.path.abspath(os.path.join(_HERE, "..", ".."))
 FIXTURES_DIR = os.path.join(_HERE, "fixtures")
 LSH_FIXTURES_DIR = os.path.join(_REPO_ROOT, "crates/lsh/tests/fixtures")
-EDIT_BIN = os.environ.get(
+# Absolute, so a test that runs the binary from another cwd still finds it.
+EDIT_BIN = os.path.abspath(os.environ.get(
     "EDIT_BIN",
     os.path.join(_REPO_ROOT, "target", "release", "edit"),
-)
+))
 
 
 def fixture(name: str) -> str:
