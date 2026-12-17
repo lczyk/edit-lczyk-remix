@@ -13,8 +13,9 @@ use std::path::Path;
 use std::ptr::{NonNull, null_mut};
 use std::{io, thread, time};
 
-use stdext::arena::{Arena, scratch_arena};
-use stdext::arena_format;
+use crate::helpers::{CoordType, Size};
+
+use stdext::arena::Arena;
 use stdext::collections::{BString, BVec};
 
 // --- terminal i/o -----------------------------------------------------
@@ -145,6 +146,22 @@ pub fn inject_window_size_into_stdin() {
     }
 }
 
+/// The window size, if it changed (or was asked for) since the last call.
+/// [`read_stdin`] returns early when it does. The size arrives apart from the
+/// input, never inside it, since a resize can land between the bytes of a
+/// key: spliced in there, it broke the key and typed both into the document.
+pub fn take_resize() -> Option<Size> {
+    unsafe {
+        if !STATE.inject_resize {
+            return None;
+        }
+        STATE.inject_resize = false;
+    }
+    let (w, h) = get_window_size();
+    (w > 0 && h > 0)
+        .then(|| Size { width: (w as CoordType).min(32767), height: (h as CoordType).min(32767) })
+}
+
 /// query the terminal's current size via TIOCGWINSZ. returns `(cols, rows)`.
 /// retries briefly because some terminal emulators answer slowly on startup.
 /// falls back to (80, 24) if the ioctl never succeeds.
@@ -223,7 +240,7 @@ pub fn read_stdin(arena: &Arena, mut timeout: time::Duration) -> Option<BString<
                     // real failure and we surface it to the caller as EOF.
                     if errno() == libc::EINTR {
                         if STATE.inject_resize {
-                            break; // fall through so the resize seq gets injected
+                            break; // so the caller can take the resize
                         }
                         timeout = timeout.saturating_sub(beg.elapsed());
                         continue;
@@ -290,21 +307,7 @@ pub fn read_stdin(arena: &Arena, mut timeout: time::Duration) -> Option<BString<
             }
         }
 
-        let mut result = BString::from_utf8_lossy(arena, buf);
-
-        // We received a SIGWINCH? Add a fake window size sequence for our input parser.
-        // I prepend it so that on startup, the TUI system gets first initialized with a size.
-        if STATE.inject_resize {
-            STATE.inject_resize = false;
-            let (w, h) = get_window_size();
-            if w > 0 && h > 0 {
-                let scratch = scratch_arena(Some(arena));
-                let seq = arena_format!(&*scratch, "\x1b[8;{h};{w}t");
-                result.replace_range(arena, 0..0, &seq);
-            }
-        }
-
-        Some(result)
+        Some(BString::from_utf8_lossy(arena, buf))
     }
 }
 

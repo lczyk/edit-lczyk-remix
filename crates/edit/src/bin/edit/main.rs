@@ -196,13 +196,14 @@ fn run(launch: cli::Launch) -> apperr::Result<()> {
                 break;
             };
 
+            let mut resize = sys::take_resize().map(input::Input::Resize);
             let vt_iter = vt_parser.parse(&input);
             let mut input_iter = input_parser.parse(vt_iter);
             let mut absorbed = false;
             let mut drew = false;
 
             while {
-                let input = input_iter.next();
+                let input = resize.take().or_else(|| input_iter.next());
                 let more = input.is_some();
 
                 if input.as_ref().is_some_and(|i| tui.absorb_idle_motion(i)) {

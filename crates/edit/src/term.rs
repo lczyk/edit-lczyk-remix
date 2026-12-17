@@ -114,6 +114,8 @@ pub fn setup(
         let Some(input) = sys::read_stdin(&scratch, left) else {
             break;
         };
+        // Whoever reads input next asks for the size afresh.
+        _ = sys::take_resize();
 
         let mut vt_stream = vt_parser.parse(&input);
         while let Some(token) = vt_stream.next() {

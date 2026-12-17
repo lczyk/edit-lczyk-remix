@@ -214,7 +214,10 @@ where
             inp.to_string()
         };
 
-        let events = PerChar { inner: input_parser.parse(vt_parser.parse(&inp)), rest: "" };
+        let resize = sys::take_resize().map(input::Input::Resize);
+        let events = resize
+            .into_iter()
+            .chain(PerChar { inner: input_parser.parse(vt_parser.parse(&inp)), rest: "" });
         let due = wake_at.is_some_and(|at| Instant::now() >= at);
         if run_chunk(&mut tui, &mut draw, events, due, &mut |out| sys::write_stdout(out)).is_break()
         {
