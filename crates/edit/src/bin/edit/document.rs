@@ -108,7 +108,7 @@ impl Debounced {
 
 impl Document {
     /// Opens the file at `path` into a new document, with the cursor at
-    /// `goto`.
+    /// `goto` on the top row of the viewport.
     pub fn open(path: &Path, goto: Option<Point>) -> apperr::Result<Self> {
         let path = path::normalize(path);
 
@@ -128,6 +128,7 @@ impl Document {
             tb.read_file(file)?;
             if let Some(goto) = goto {
                 tb.cursor_move_to_logical(goto);
+                tb.request_scroll_cursor_to_top();
             }
             tb.set_read_only(read_only);
         }

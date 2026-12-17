@@ -439,6 +439,7 @@ pub struct TextBuffer {
     wants_scroll_delta_x: CoordType,
     wants_scroll_delta_y: CoordType,
     wants_scroll_to_tail: bool,
+    wants_scroll_cursor_to_top: bool,
     wants_scroll_bound_to_tail: bool,
 
     /// Indexed by logical line `y`. Empty means "no marks". May be shorter
@@ -528,6 +529,7 @@ impl TextBuffer {
             wants_scroll_delta_x: 0,
             wants_scroll_delta_y: 0,
             wants_scroll_to_tail: false,
+            wants_scroll_cursor_to_top: false,
             wants_scroll_bound_to_tail: false,
 
             gutter_marks: Vec::new(),
@@ -874,6 +876,18 @@ impl TextBuffer {
     /// For the TUI code to retrieve a prior [`TextBuffer::request_scroll_to_tail()`] request.
     pub fn take_scroll_to_tail_request(&mut self) -> bool {
         mem::take(&mut self.wants_scroll_to_tail)
+    }
+
+    /// Ask the TUI system to put the cursor's row on the top edge of the
+    /// viewport. Resolved once the textarea knows its width, so it lands on
+    /// the right row with wrap on.
+    pub fn request_scroll_cursor_to_top(&mut self) {
+        self.wants_scroll_cursor_to_top = true;
+    }
+
+    /// For the TUI code to retrieve a prior [`TextBuffer::request_scroll_cursor_to_top()`] request.
+    pub fn take_scroll_cursor_to_top_request(&mut self) -> bool {
+        mem::take(&mut self.wants_scroll_cursor_to_top)
     }
 
     /// Ask the TUI system to pull the viewport back if it runs past the

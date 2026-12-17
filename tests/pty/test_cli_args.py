@@ -6,6 +6,7 @@ even when its name looks like a `FILE:LINE` goto.
 """
 
 import os
+import re
 import subprocess
 import tempfile
 
@@ -40,3 +41,24 @@ def existing_file_named_like_a_goto_opens_as_is():
             f.write("literal colon file\n")
         with Edit(["--quirks=-safe-filenames", "notes:2"], cols=60, rows=10, cwd=tmp) as ed:
             expect(b"literal colon file" in ed.screen(), "the file named notes:2 was not opened")
+
+
+@test
+def goto_line_lands_on_the_top_row():
+    with tempfile.TemporaryDirectory() as tmp:
+        with open(os.path.join(tmp, "long.txt"), "w") as f:
+            f.write("".join(f"row {i:03d}\n" for i in range(1, 101)))
+        with Edit(["long.txt:50"], cols=40, rows=12, cwd=tmp) as ed:
+            # The screen carries no newlines; rows follow one another in order.
+            rows = re.findall(rb"row (\d{3})", ed.screen())
+            expect(rows[:1] == [b"050"], f"line 50 is not the top row: {rows[:3]!r}")
+
+
+@test
+def goto_near_the_end_keeps_the_last_page_full():
+    with tempfile.TemporaryDirectory() as tmp:
+        with open(os.path.join(tmp, "long.txt"), "w") as f:
+            f.write("".join(f"row {i:03d}\n" for i in range(1, 101)))
+        with Edit(["long.txt:99"], cols=40, rows=12, cwd=tmp) as ed:
+            rows = re.findall(rb"row (\d{3})", ed.screen())
+            expect(b"099" in rows and len(rows) >= 8, f"last page not full: {rows!r}")

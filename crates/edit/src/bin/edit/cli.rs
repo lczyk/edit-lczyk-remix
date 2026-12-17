@@ -35,7 +35,8 @@ const KNOWN_QUIRKS: &[polyflag::KnownToken] = &[
     polyflag::token!("create"; "allow-create", "allowcreate"),
 ];
 
-/// What to open: a file, and optionally where to put the cursor.
+/// What to open: a file, and optionally where to put the cursor. The cursor
+/// lands on the top row of the viewport.
 pub(crate) struct Launch {
     pub path: PathBuf,
     pub goto: Option<Point>,
