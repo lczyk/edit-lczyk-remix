@@ -82,9 +82,10 @@ fn run_viewer(spec: SourceSpec, watch: Option<Duration>, cli: &Cli) -> Next {
         SourceSpec::File(path) => Some(path.clone()),
         SourceSpec::Command(_) | SourceSpec::Dir(_) | SourceSpec::Stdin => None,
     };
-    let listing = listing::Opts { plain: false, depth: cli.tree.map(|t| t.0), ascii: false };
-    let source = source::Source::new(spec, listing);
     let use_color = resolve_use_color(cli.color, true);
+    // Tree branches follow the colour choice, as in the stream.
+    let listing = listing::Opts { plain: false, depth: cli.tree.map(|t| t.0), ascii: !use_color };
+    let source = source::Source::new(spec, listing);
     let wrap = cli.wrap.resolve();
     let editable = edit_path.is_some();
     match views::run_snapshot(source, lang, cli.number, use_color, wrap, watch, editable) {

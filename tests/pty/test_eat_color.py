@@ -21,3 +21,17 @@ def color_never_paints_without_colour():
             ed.screen()
             found = colour.search(ed.buf)
             expect(found is None, f"--color never painted colour: {found and found.group(0)!r}")
+
+
+@test
+def a_colourless_tree_uses_ascii_branches():
+    with tempfile.TemporaryDirectory() as d:
+        os.mkdir(os.path.join(d, "sub"))
+        for name in ("sub/a.txt", "b.txt"):
+            with open(os.path.join(d, name), "w") as f:
+                f.write("x\n")
+        # the live view is where the viewer lists a tree itself
+        with Edit(["--eat", "--color", "never", "-w", "1s", "-T", "--", d], cols=60, rows=10) as ed:
+            screen = ed.screen()
+            expect(b"`-- " in screen and "\u2500".encode() not in screen,
+                   f"the tree did not use ascii branches: {screen[-300:]!r}")
