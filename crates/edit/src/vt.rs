@@ -341,8 +341,10 @@ impl<'input> Stream<'_, 'input> {
                     if !partial {
                         self.parser.state = State::Ground;
                     }
+                    // A cut between the terminator's two bytes has already
+                    // moved on to the `*Esc` state, which is still an OSC.
                     return match state {
-                        State::Osc => Some(Token::Osc { data, partial }),
+                        State::Osc | State::OscEsc => Some(Token::Osc { data, partial }),
                         _ => Some(Token::Dcs { data, partial }),
                     };
                 }
@@ -424,6 +426,15 @@ mod tests {
             assert!(msgs.is_empty(), "input {case:?} tripped {msgs:?}");
             let _ = tokens;
         }
+    }
+
+    #[test]
+    fn an_osc_cut_between_its_terminator_bytes_stays_an_osc() {
+        let mut p = Parser::new();
+        assert!(matches!(
+            p.parse("\x1b]11;rgb:ff/ff/ff\x1b").next(),
+            Some(Token::Osc { data: "11;rgb:ff/ff/ff", partial: true })
+        ));
     }
 
     #[test]
