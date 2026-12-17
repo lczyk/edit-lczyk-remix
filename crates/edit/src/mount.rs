@@ -105,6 +105,11 @@ struct PanicHookGuard(Option<std::sync::Arc<PanicHook>>);
 #[cfg(debug_assertions)]
 impl Drop for PanicHookGuard {
     fn drop(&mut self) {
+        // `take_hook` panics on a panicking thread, and a second panic in a
+        // destructor aborts. Unwinding, our hook has already run; leave it.
+        if std::thread::panicking() {
+            return;
+        }
         // Drop our hook first so the Arc clone it captured is released;
         // that leaves us as sole owner and lets the original move back out.
         let _ = std::panic::take_hook();
@@ -121,11 +126,18 @@ impl Drop for PanicHookGuard {
 /// is still up, and the alt-screen leave during unwind scrolls it away.
 #[cfg(debug_assertions)]
 fn install_panic_hook() -> PanicHookGuard {
+    install_panic_hook_with(|| {
+        drop(term::RestoreModes);
+        drop(sys::Deinit);
+    })
+}
+
+#[cfg(debug_assertions)]
+fn install_panic_hook_with(cleanup: fn()) -> PanicHookGuard {
     let prev = std::sync::Arc::new(std::panic::take_hook());
     let prev_for_hook = std::sync::Arc::clone(&prev);
     std::panic::set_hook(Box::new(move |info| {
-        drop(term::RestoreModes);
-        drop(sys::Deinit);
+        cleanup();
         prev_for_hook(info);
     }));
     PanicHookGuard(Some(prev))
@@ -314,6 +326,16 @@ mod tests {
                 _ => unreachable!(),
             })
             .collect()
+    }
+
+    #[cfg(debug_assertions)]
+    #[test]
+    fn a_panic_unwinds_through_the_hook_guard() {
+        let caught = std::panic::catch_unwind(|| {
+            let _guard = install_panic_hook_with(|| {});
+            panic!("inside a mount");
+        });
+        assert!(caught.is_err());
     }
 
     #[test]
