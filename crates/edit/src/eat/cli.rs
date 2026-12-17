@@ -387,7 +387,7 @@ pub(crate) fn parse_cli(via_eat_flag: bool) -> Cli {
                     argv[0],
                     if via_eat_flag { " --eat --help" } else { " --help" },
                 );
-                std::process::exit(1);
+                std::process::exit(2);
             }
         },
     }

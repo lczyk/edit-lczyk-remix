@@ -150,3 +150,10 @@ def an_unreadable_path_is_an_error_not_a_missing_file():
         expect(rc == 1, f"expected exit code 1, got {rc}")
         expect(b"refusing to create" not in err and b"ermission denied" in err,
                f"expected the lookup error: {err!r}")
+
+
+@test
+def eat_unknown_option_is_a_usage_error():
+    proc = subprocess.run([EDIT_BIN, "--eat", "--bogus"], capture_output=True, timeout=5)
+    expect(proc.returncode == 2, f"expected exit code 2, got {proc.returncode}")
+    expect(b"--bogus" in proc.stderr, f"expected the option named on stderr: {proc.stderr!r}")
