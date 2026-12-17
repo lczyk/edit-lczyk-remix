@@ -321,12 +321,14 @@ pub fn write_stdout(text: &str) {
 }
 
 /// Hand `buf` to `write` until all of it is out, resuming after a short
-/// write and retrying on EINTR. Any other error gives up.
+/// write and retrying on EINTR. Any other error, or a write that takes
+/// nothing, gives up.
 fn write_all(buf: &[u8], mut write: impl FnMut(&[u8]) -> Result<usize, i32>) {
     let mut written = 0;
     while written < buf.len() {
         let rest = &buf[written..];
         match write(&rest[..rest.len().min(GIBI)]) {
+            Ok(0) => return,
             Ok(n) => written += n,
             Err(libc::EINTR) => {}
             Err(_) => return,
@@ -593,5 +595,15 @@ mod tests {
             Ok(n)
         });
         assert_eq!(out, b"\x1b]52;c;aGVsbG8=\x1b\\");
+    }
+
+    #[test]
+    fn a_write_that_makes_no_progress_gives_up() {
+        let mut calls = 0;
+        write_all(b"frame", |_| {
+            calls += 1;
+            assert!(calls < 100, "spinning on a zero-byte write");
+            Ok(0)
+        });
     }
 }
