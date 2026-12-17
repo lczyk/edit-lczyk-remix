@@ -177,12 +177,18 @@ vi aliases mirror `less`.
 | `G`, `End` | jump to bottom |
 | `w` | toggle word wrap |
 | `r` | load the source again: re-read the file, re-run the command, or list the directory again |
+| `e` | open the file in the editor, at the line on the top row (files only) |
 | `Cmd+C` / `Ctrl+C` | copy the selection |
 | `Cmd+A` / `Ctrl+A` | select all |
 
 The primary modifier is `Cmd` on macOS and `Ctrl` elsewhere, same as the
 editor -- see [Terminal Keyboard](./terminal-keyboard.md) if a chord doesn't
 reach the program.
+
+`e` hands over to the editor in the same process, and quitting the editor exits.
+There is no way back to the viewer. The editor reads the file from disk again,
+so a `-w` view hands over what is there now, not the last snapshot. Only
+`EDIT_QUIRKS` applies to it, since eat's command line is not the editor's.
 
 ## Directories
 
