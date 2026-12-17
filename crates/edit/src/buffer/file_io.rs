@@ -275,10 +275,12 @@ mod tests {
             assert!(tb.read_from(&mut &text[..], hint).is_err(), "hint {hint:?}");
             assert_eq!(tb.text_length(), 0);
         }
-        for hint in [None, Some(100 * KIBI)] {
-            let mut tb = TextBuffer::new(true).unwrap();
-            tb.read_from(&mut &text[..100 * KIBI], hint).unwrap();
-            assert_eq!(tb.text_length(), 100 * KIBI, "hint {hint:?}");
+        for len in [100 * KIBI, 128 * KIBI] {
+            for hint in [None, Some(0), Some(len)] {
+                let mut tb = TextBuffer::new(true).unwrap();
+                tb.read_from(&mut &text[..len], hint).unwrap();
+                assert_eq!(tb.text_length(), len, "len {len} hint {hint:?}");
+            }
         }
     }
 

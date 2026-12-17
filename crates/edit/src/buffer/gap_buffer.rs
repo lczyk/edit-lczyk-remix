@@ -204,31 +204,34 @@ impl GapBuffer {
         };
 
         let gap_len_old = self.gap_len;
-        let gap_len_new = (len + gap_chunk + gap_chunk - 1) & !(gap_chunk - 1);
+        let mut gap_len_new = (len + gap_chunk + gap_chunk - 1) & !(gap_chunk - 1);
 
         let bytes_old = self.commit;
         let bytes_new = self.text_length + gap_len_new;
 
         if bytes_new > bytes_old {
-            let bytes_new = (bytes_new + alloc_chunk - 1) & !(alloc_chunk - 1);
-
-            if bytes_new > self.reserve {
+            // The padding is a nicety. Near the reserve the gap takes what is
+            // left, so long as the ask itself fits.
+            let bytes_new = ((bytes_new + alloc_chunk - 1) & !(alloc_chunk - 1)).min(self.reserve);
+            if bytes_new < self.text_length + len {
                 return;
             }
+            gap_len_new = gap_len_new.min(bytes_new - self.text_length);
 
-            match &mut self.buffer {
-                BackingBuffer::VirtualMemory(ptr, _) => unsafe {
-                    if virtual_commit(ptr.add(bytes_old), bytes_new - bytes_old).is_err() {
-                        return;
+            if bytes_new > bytes_old {
+                match &mut self.buffer {
+                    BackingBuffer::VirtualMemory(ptr, _) => unsafe {
+                        if virtual_commit(ptr.add(bytes_old), bytes_new - bytes_old).is_err() {
+                            return;
+                        }
+                    },
+                    BackingBuffer::Vec(v) => {
+                        v.resize(bytes_new, 0);
+                        self.text = unsafe { NonNull::new_unchecked(v.as_mut_ptr()) };
                     }
-                },
-                BackingBuffer::Vec(v) => {
-                    v.resize(bytes_new, 0);
-                    self.text = unsafe { NonNull::new_unchecked(v.as_mut_ptr()) };
                 }
+                self.commit = bytes_new;
             }
-
-            self.commit = bytes_new;
         }
 
         let gap_beg = unsafe { self.text.add(self.gap_off) };
