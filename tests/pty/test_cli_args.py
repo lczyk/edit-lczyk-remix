@@ -208,3 +208,17 @@ def a_probe_reply_cut_off_midway_still_gets_the_editor():
             ed.send(EXIT)
             status = ed.wait_exit(2.0)
             expect(status == 0, f"the editor did not exit cleanly: {status}")
+
+
+@test
+def an_association_overrides_a_known_extension_from_the_start():
+    with tempfile.TemporaryDirectory() as tmp:
+        os.makedirs(os.path.join(tmp, "cfg", "edit"))
+        with open(os.path.join(tmp, "cfg", "edit", "associations.yaml"), "w") as f:
+            f.write('associations:\n  "*.rs": python\n')
+        with open(os.path.join(tmp, "main.rs"), "w") as f:
+            f.write("fn main() {}\n")
+        env = {"XDG_CONFIG_HOME": os.path.join(tmp, "cfg")}
+        with Edit(["main.rs"], cols=80, rows=10, cwd=tmp, env=env) as ed:
+            screen = ed.screen()
+            expect(b"[Python]" in screen, f"the association was not applied: {screen[-160:]!r}")

@@ -94,10 +94,13 @@ fn main() -> process::ExitCode {
 fn run(launch: cli::Launch) -> apperr::Result<()> {
     let _sys_deinit = sys::init();
 
+    // Before the document: opening it resolves its language, and the user's
+    // associations take part in that.
+    let settings = Settings::reload();
     let document = document::Document::open(&launch.path, launch.goto)?;
     let mut state = State::new(document)?;
 
-    if let Err(err) = Settings::reload() {
+    if let Err(err) = settings {
         state.add_error(err);
     }
     if let Err(err) = keybindings::load_or_create() {
