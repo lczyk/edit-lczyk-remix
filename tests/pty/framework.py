@@ -253,10 +253,11 @@ class Edit:
     """
 
     def __init__(self, argv=None, cols=None, rows=None, env=None, argv0=None, cwd=None,
-                 ambiguous_width=1):
+                 ambiguous_width=1, answer_probe=True):
         """`argv0` is what the binary sees itself called; `"eat"` takes
         the symlink dispatch without needing a symlink. `ambiguous_width`
-        is what the stubbed terminal reports for an ambiguous-width glyph."""
+        is what the stubbed terminal reports for an ambiguous-width glyph.
+        `answer_probe=False` plays a terminal that never answers the probe."""
         argv = argv or []
         if cols is None or rows is None:
             host_cols, host_rows = _host_term_size()
@@ -266,6 +267,7 @@ class Edit:
         self.buf = b""
         self.exit_status = None
         self.ambiguous_width = ambiguous_width
+        self.answer_probe_at_spawn = answer_probe
         self.cols = cols
         self.rows = rows
         self._sanity_mark = sanity_mark()
@@ -330,7 +332,8 @@ class Edit:
         return True
 
     def _settle(self) -> None:
-        self.answer_probe(0, self.ambiguous_width)
+        if self.answer_probe_at_spawn:
+            self.answer_probe(0, self.ambiguous_width)
 
     def answer_probe(self, mark: int, ambiguous_width: int = 1) -> None:
         """Answer the terminal probe written after `mark` once it is out, then

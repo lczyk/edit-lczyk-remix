@@ -9,6 +9,7 @@ import os
 import re
 import subprocess
 import tempfile
+import time
 
 from framework import EDIT_BIN, Edit, expect, pause, test
 
@@ -179,3 +180,15 @@ def a_narrow_terminal_gets_its_rail_width_from_the_start():
             ed.send(b"\x1b")
             late = ed.plain_since(mark)
             expect(b"L09" not in late, f"the text was laid out again: {late[:120]!r}")
+
+
+@test
+def a_terminal_that_never_answers_the_probe_still_gets_the_editor():
+    with tempfile.TemporaryDirectory() as tmp:
+        with open(os.path.join(tmp, "notes.txt"), "w") as f:
+            f.write("hello\n")
+        with Edit(["notes.txt"], cols=60, rows=10, cwd=tmp, answer_probe=False) as ed:
+            deadline = time.monotonic() + 8
+            while b"hello" not in ed.plain and time.monotonic() < deadline:
+                ed.drain(0.2)
+            expect(b"hello" in ed.plain, "the editor never opened")

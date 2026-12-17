@@ -12,7 +12,7 @@
 //! emits + parses.
 
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use stdext::arena::scratch_arena;
 
@@ -98,12 +98,17 @@ pub fn setup(
     let mut done = false;
     let mut osc_buffer = String::new();
 
+    // Generous: a lone ESC at this point almost certainly came from a VT
+    // response, not a keypress. A terminal that never answers gets the
+    // fallbacks once it runs out, rather than a hang in raw mode.
+    let deadline = Instant::now() + Duration::from_secs(3);
     while !done {
         let scratch = scratch_arena(None);
-
-        // High read timeout: a lone ESC at this point almost certainly
-        // came from a VT response, not a keypress.
-        let Some(input) = sys::read_stdin(&scratch, Duration::from_secs(3)) else {
+        let left = deadline.saturating_duration_since(Instant::now());
+        if left.is_zero() {
+            break;
+        }
+        let Some(input) = sys::read_stdin(&scratch, left) else {
             break;
         };
 
