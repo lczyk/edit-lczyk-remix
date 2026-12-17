@@ -28,8 +28,8 @@ or to any distro.
 Notable differences from upstream, beyond the removals:
 
 - **Linux and macOS only.** No `#[cfg(windows)]`, no drive pickers.
-- **One file per invocation.** No `New`/`Open`/`Close`, no file picker tree.
-  `Save As` renames in place.
+- **One file per invocation.** No `New`/`Open`/`Close`/`Save As`, no file
+  picker tree.
 - **English only.** No `i18n/`, no `loc()` indirection.
 - **`Cmd` is a first-class modifier** via the kitty keyboard protocol, so macOS
   chords feel native. See [doc/src/terminal-keyboard.md](doc/src/terminal-keyboard.md).
