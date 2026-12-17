@@ -60,8 +60,10 @@ def goto_near_the_end_keeps_the_last_page_full():
         with open(os.path.join(tmp, "long.txt"), "w") as f:
             f.write("".join(f"row {i:03d}\n" for i in range(1, 101)))
         with Edit(["long.txt:99"], cols=40, rows=12, cwd=tmp) as ed:
+            # Ten text rows: 092..100 and the empty line after the last newline.
             rows = re.findall(rb"row (\d{3})", ed.screen())
-            expect(b"099" in rows and len(rows) >= 8, f"last page not full: {rows!r}")
+            want = [b"%03d" % i for i in range(92, 101)]
+            expect(rows[:9] == want, f"last page not full: {rows[:9]!r}")
 
 
 @test

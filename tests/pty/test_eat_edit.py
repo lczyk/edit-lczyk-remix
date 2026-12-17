@@ -9,7 +9,6 @@ import os
 import re
 import tempfile
 import termios
-import time
 
 from framework import EXIT, Edit, expect, probe_replies, test
 
@@ -51,16 +50,21 @@ def e_opens_the_viewed_line_in_the_editor():
 
 @test
 def e_on_a_wrapped_line_opens_its_logical_line():
+    # Row 005 wraps over several visual rows; the view's top row is its
+    # continuation, so the line to open starts above the screen.
     with tempfile.TemporaryDirectory() as d:
         path = os.path.join(d, "wide.txt")
         with open(path, "w") as f:
-            f.write("row 001 " + "x" * 200 + "\n")
-            f.write("".join(f"row {i:03d}\n" for i in range(2, 60)))
+            f.write("".join(f"row {i:03d}\n" for i in range(1, 5)))
+            f.write("row 005 " + "x" * 120 + " tail\n")
+            f.write("".join(f"row {i:03d}\n" for i in range(6, 60)))
         with Edit(["--eat", "--color", "never", "--wrap", "always", path], cols=40, rows=12) as ed:
-            ed.send(b"j")
+            for _ in range(6):
+                ed.send(b"j")
+            expect(_rows(ed.screen())[:1] == [b"006"], "row 005's continuation is not on top")
             _to_editor(ed)
             ed.send(b"Z")
-            expect(b"Zrow 001" in ed.screen(), "edit did not open the wrapped line's start")
+            expect(b"Zrow 005" in ed.screen(), "edit did not open the wrapped line's start")
 
 
 @test
@@ -80,11 +84,10 @@ def terminal_is_restored_after_the_editor_exits():
         _write_rows(path, 5)
         with Edit(["--eat", "--color", "never", path], cols=60, rows=10) as ed:
             _to_editor(ed)
+            expect(b"file  edit  view" in ed.screen(), "e did not reach the editor")
             expect(not termios.tcgetattr(ed.fd)[3] & termios.ICANON, "the editor is not in raw mode")
             ed.send(EXIT)
-            deadline = time.monotonic() + 2
-            while not ed._wait_exit(0.05) and time.monotonic() < deadline:
-                pass
+            expect(ed._wait_exit(2.0), "the editor did not exit")
             expect(termios.tcgetattr(ed.fd)[3] & termios.ICANON, "the terminal was left in raw mode")
 
 
