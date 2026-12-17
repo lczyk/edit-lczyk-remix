@@ -1278,7 +1278,16 @@ impl TextBuffer {
 
         if self.word_wrap_column > 0 {
             let upward = result.offset < cursor.offset;
-            let (top, bottom) = if upward { (result, cursor) } else { (cursor, result) };
+            let (top, bottom) = if upward {
+                (result, cursor)
+            } else if cursor.wrap_opp {
+                // A walk resumed with a wrap opportunity behind it does not
+                // reproduce the layout (see `cursor_move_to_logical_internal`),
+                // so it starts over from the cursor's own line start.
+                (self.goto_line_start(cursor, cursor.logical_pos.y), result)
+            } else {
+                (cursor, result)
+            };
 
             let mut bottom_remeasured =
                 self.measurement_config().with_cursor(top).goto_logical(bottom.logical_pos);
@@ -1298,12 +1307,13 @@ impl TextBuffer {
                     - (a == 0 && b != 0) as CoordType;
             }
 
-            let mut delta = bottom_remeasured.visual_pos.y - top.visual_pos.y;
-            if upward {
-                delta = -delta;
-            }
-
-            result.visual_pos.y = cursor.visual_pos.y + delta;
+            // Measured from `top`, which carries its own row: going down that
+            // is the answer, going up it is how far above the cursor we are.
+            result.visual_pos.y = if upward {
+                cursor.visual_pos.y - (bottom_remeasured.visual_pos.y - top.visual_pos.y)
+            } else {
+                bottom_remeasured.visual_pos.y
+            };
         }
 
         result
@@ -2877,12 +2887,12 @@ mod tests {
                 tb.set_word_wrap(true);
                 tb.set_width(34);
                 tb.cursor_move_to_logical(Point { x, y: 0 });
+                assert_eq!(tb.resolve_logical_pos(Point { x: 0, y: 2 }).y, 4, "x={x}");
                 tb.cursor_move_to_logical(Point { x: 0, y: 2 });
+                assert_eq!(tb.cursor_visual_pos().y, 4, "x={x}");
             }
         });
-        // The hole: a move resumed from a cursor with a wrap opportunity
-        // behind it counts a row too many.
-        assert!(capture::fired(&msgs, "cursor_row_matches_a_fresh_walk"), "{msgs:?}");
+        assert!(msgs.is_empty(), "{msgs:?}");
     }
 
     #[cfg(feature = "sanity")]
