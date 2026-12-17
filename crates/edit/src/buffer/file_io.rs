@@ -50,11 +50,14 @@ impl TextBuffer {
     /// what was there. `size_hint` is the total length when known; a pipe
     /// or a socket passes `None`.
     pub fn read_from(&mut self, reader: &mut dyn Read, size_hint: Option<usize>) -> IoResult<()> {
-        // TODO: Since reading the file can fail, we should ensure that we also reset the cursor here.
-        // I don't do it, so that `recalc_after_content_swap()` works.
         self.buffer.clear();
         self.pinned_highlights = None;
-        self.read_as_utf8(reader, size_hint)?;
+        let read = self.read_as_utf8(reader, size_hint);
+        if read.is_err() {
+            // What did arrive is not the document. Settle as empty, so the
+            // cursor and line counts below describe what the buffer holds.
+            self.buffer.clear();
+        }
 
         // Figure out
         // * the logical line count
@@ -163,6 +166,7 @@ impl TextBuffer {
         }
 
         self.recalc_after_content_swap();
+        read?;
         Ok(())
     }
 
@@ -212,5 +216,40 @@ impl TextBuffer {
         }
         self.mark_as_clean();
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::io;
+
+    use super::*;
+
+    /// Yields `data`, then fails.
+    struct FailsAfter<'a>(&'a [u8]);
+
+    impl Read for FailsAfter<'_> {
+        fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+            if self.0.is_empty() {
+                return Err(io::Error::other("gone"));
+            }
+            let n = self.0.len().min(buf.len());
+            buf[..n].copy_from_slice(&self.0[..n]);
+            self.0 = &self.0[n..];
+            Ok(n)
+        }
+    }
+
+    #[test]
+    fn a_failed_read_leaves_an_empty_consistent_buffer() {
+        let mut tb = TextBuffer::new(false).unwrap();
+        let text = "one\ntwo\nthree\nfour\n".repeat(50);
+        tb.read_from(&mut text.as_bytes(), Some(text.len())).unwrap();
+        tb.cursor_move_to_logical(Point { x: 2, y: 150 });
+
+        assert!(tb.read_from(&mut FailsAfter(b"partial\nread"), None).is_err());
+        assert_eq!(tb.text_length(), 0);
+        assert_eq!(tb.logical_line_count(), 1);
+        assert_eq!(tb.cursor_logical_pos(), Point::default());
     }
 }
