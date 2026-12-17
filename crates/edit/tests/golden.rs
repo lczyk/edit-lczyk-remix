@@ -11,7 +11,6 @@ use std::ffi::OsStr;
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use edit::eat::theme;
 use lsh::runtime::Runtime;
 use lsh_defs::{ASSEMBLY, CHARSETS, FILE_ASSOCIATIONS, PLAIN, STRINGS};
 use stdext::arena::scratch_arena;
@@ -75,7 +74,7 @@ fn discover_fixtures(root: &Path, out: &mut Vec<PathBuf>) {
 fn golden() {
     let _ = stdext::arena::init(128 * 1024 * 1024);
 
-    let color_map = theme::color_map();
+    let color_map = lsh_defs::theme::ansi16_color_map();
     let max_kind = color_map.len() as u32;
 
     let fixtures_root = lsh_fixtures_root();

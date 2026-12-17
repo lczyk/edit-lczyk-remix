@@ -890,8 +890,4 @@ mod tests {
         assert!(PollInterval::parse("0").is_err());
         assert!(PollInterval::parse("0ms").is_err());
     }
-
-    // theme tests live in `lsh_defs::theme::tests` -- the colourmap impl
-    // moved to the shared crate alongside the canonical
-    // `HighlightKind::default_color` table.
 }

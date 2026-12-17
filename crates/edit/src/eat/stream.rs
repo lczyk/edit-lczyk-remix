@@ -16,10 +16,10 @@ use stdext::arena::scratch_arena;
 
 use super::cli::{Cli, ColorMode, LineRange, PagingMode, prog_name, resolve_use_color};
 use super::detect::head_bytes;
+use super::gutter_view;
 use super::listing::{self, Row};
 use super::route::SourceSpec;
 use super::source::{Content, Load, Snapshot, Source};
-use super::{gutter_view, theme};
 use lsh_defs::detect::{NO_USER_ASSOCIATIONS, find_language, resolve};
 
 /// resolve the pager binary path.
@@ -229,7 +229,7 @@ pub(crate) fn run(sources: &[SourceSpec], cli: &Cli, line_range: Option<LineRang
     // `main` has already rejected an unknown name.
     let lang_override = cli.language.as_deref().and_then(find_language);
 
-    let color_map = theme::color_map();
+    let color_map = lsh_defs::theme::ansi16_color_map();
 
     // decide paging + colour once for the whole run so a multi-file invocation
     // shares one pager rather than spawning one per file.
@@ -424,7 +424,7 @@ mod tests {
     fn a_line_range_keeps_the_file_line_numbers() {
         let markdown = lsh_defs::detect::find_language("markdown").unwrap();
         let mut runtime = Runtime::new(&ASSEMBLY, &STRINGS, &CHARSETS, markdown.entrypoint);
-        let color_map = theme::color_map();
+        let color_map = lsh_defs::theme::ansi16_color_map();
         let lines: Vec<String> = ["---", "title: x", "---"].iter().map(|s| s.to_string()).collect();
         let gutter = gutter_view::Gutter { width: 1, marks: vec![GutterMark::None; 10] };
         let mut out = Vec::new();
