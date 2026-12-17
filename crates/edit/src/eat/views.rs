@@ -106,7 +106,8 @@ pub(crate) fn run_snapshot(
     source.start().map_err(|e| io::Error::other(format!("{path_label}: {e}")))?;
     let mut marker = match source.wait_up_to(RUN_GRACE) {
         Some(Err(note)) => return Err(io::Error::other(format!("{path_label}: {note}"))),
-        Some(Ok(load)) => apply(&buf, Ok(load), &mut lang, show_numbers, wrap),
+        Some(Ok(load)) => load_into(&buf, Ok(load), &mut lang, show_numbers, wrap)
+            .map_err(|e| io::Error::other(format!("{path_label}: {e}")))?,
         None => Marker::None,
     };
 
@@ -261,9 +262,8 @@ fn begin_load(source: &mut Source, grace: Duration) -> Option<Result<Load, Strin
     source.wait_up_to(grace)
 }
 
-/// A landed load into the buffer, keeping the viewport. Returns the
-/// marker to show: what the load had to say, or none. An unchanged load
-/// leaves the buffer alone, it already shows the content.
+/// A landed reload into the buffer. A read that fails leaves the buffer
+/// empty and says why in the header.
 fn apply(
     buf: &RcTextBuffer,
     load: Result<Load, String>,
@@ -271,9 +271,22 @@ fn apply(
     show_numbers: bool,
     wrap: bool,
 ) -> Marker {
+    load_into(buf, load, lang, show_numbers, wrap).unwrap_or_else(Marker::Note)
+}
+
+/// A landed load into the buffer, keeping the viewport. Returns the
+/// marker to show: what the load had to say, or none. An unchanged load
+/// leaves the buffer alone, it already shows the content.
+fn load_into(
+    buf: &RcTextBuffer,
+    load: Result<Load, String>,
+    lang: &mut Option<&'static Language>,
+    show_numbers: bool,
+    wrap: bool,
+) -> Result<Marker, String> {
     let snapshot = match load {
-        Err(note) => return Marker::Note(note),
-        Ok(Load::Unchanged(failure)) => return note_of(failure),
+        Err(note) => return Ok(Marker::Note(note)),
+        Ok(Load::Unchanged(failure)) => return Ok(note_of(failure)),
         Ok(Load::New(snapshot)) => snapshot,
     };
     let mut b = buf.borrow_mut();
@@ -294,20 +307,17 @@ fn apply(
             read
         }
     };
-    let marker = match read {
-        Err(e) => Marker::Note(e.to_string()),
-        Ok(()) => {
-            b.set_margin_enabled(show_numbers);
-            b.set_word_wrap(wrap);
-            b.request_scroll_bound_to_tail();
-            if lang.is_none() {
-                *lang = Some(settle_language(&mut b));
-            }
-            note_of(snapshot.failure)
+    let marker = read.map(|()| {
+        b.set_margin_enabled(show_numbers);
+        b.set_word_wrap(wrap);
+        b.request_scroll_bound_to_tail();
+        if lang.is_none() {
+            *lang = Some(settle_language(&mut b));
         }
-    };
+        note_of(snapshot.failure)
+    });
     b.set_read_only(true);
-    marker
+    marker.map_err(|e| e.to_string())
 }
 
 fn note_of(failure: Option<crate::eat::source::Failure>) -> Marker {
@@ -383,4 +393,34 @@ fn format_clock() -> String {
     let m = (secs / 60) % 60;
     let h = (secs / 3600) % 24;
     format!("{h:02}:{m:02}:{s:02}")
+}
+
+#[cfg(test)]
+mod tests {
+    use std::io::Read;
+
+    use super::*;
+    use crate::eat::source::{Content, Snapshot};
+
+    struct Broken;
+
+    impl Read for Broken {
+        fn read(&mut self, _: &mut [u8]) -> io::Result<usize> {
+            Err(io::Error::other("gone"))
+        }
+    }
+
+    fn broken() -> Result<Load, String> {
+        let content = Content::Reader { reader: Box::new(Broken), size_hint: None };
+        Ok(Load::New(Snapshot { content, failure: None }))
+    }
+
+    #[test]
+    fn a_failed_read_is_an_error_on_the_first_load_and_a_note_after() {
+        let buf = TextBuffer::new_rc(false).unwrap();
+        let mut lang = None;
+        assert!(load_into(&buf, broken(), &mut lang, false, false).is_err());
+        assert!(matches!(apply(&buf, broken(), &mut lang, false, false), Marker::Note(_)));
+        assert!(buf.borrow().is_read_only());
+    }
 }
