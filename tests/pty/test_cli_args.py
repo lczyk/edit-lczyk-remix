@@ -168,9 +168,11 @@ def a_narrow_terminal_gets_its_rail_width_from_the_start():
     with tempfile.TemporaryDirectory() as tmp:
         with open(os.path.join(tmp, "fit.txt"), "w") as f:
             for i in range(1, 101):
-                f.write(("L%03d" % i).ljust(45, "x") + "\n")
+                f.write(("L%03d" % i).ljust(43, "x") + "\n")
         with Edit(["fit.txt:100"], cols=50, rows=14, cwd=tmp) as ed:
             ed.drain()
+            expect(re.search(rb"L099x{39}", ed.plain),
+                   "the opening layout did not fit the lines to the one-cell rail")
             mark = ed.mark()
             pause(0.6)
             # a late rail waits for a frame, so give it one
