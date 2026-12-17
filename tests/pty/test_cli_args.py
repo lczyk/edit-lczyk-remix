@@ -133,3 +133,20 @@ def goto_at_a_wrap_boundary_puts_the_caret_row_on_top():
             top = re.search(rb"\x94\x82 ?([a-z]+)", last_frame(ed))
             expect(top and top.group(1).startswith(want),
                    f"top row is not the wrapped continuation: {top and top.group(1)!r}")
+
+
+@test
+def an_unreadable_path_is_an_error_not_a_missing_file():
+    with tempfile.TemporaryDirectory() as tmp:
+        locked = os.path.join(tmp, "locked")
+        os.mkdir(locked)
+        with open(os.path.join(locked, "notes.txt"), "w") as f:
+            f.write("x\n")
+        os.chmod(locked, 0)
+        try:
+            rc, _out, err = _run_cli([os.path.join(locked, "notes.txt")])
+        finally:
+            os.chmod(locked, 0o755)
+        expect(rc == 1, f"expected exit code 1, got {rc}")
+        expect(b"refusing to create" not in err and b"ermission denied" in err,
+               f"expected the lookup error: {err!r}")

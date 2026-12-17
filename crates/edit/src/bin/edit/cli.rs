@@ -214,6 +214,15 @@ fn launch(quirks: &HashSet<&'static str>, launch: Launch) -> Parsed {
     document::set_allow_create(quirks.contains("create"));
 
     let path = &launch.path;
+    // A path that can't be looked up (permissions, a symlink loop) is that
+    // error, not a missing file.
+    let exists = match path.try_exists() {
+        Ok(exists) => exists,
+        Err(e) => {
+            eprintln!("edit: {}: {e}", path.display());
+            return Parsed::Exit(ExitCode::FAILURE);
+        }
+    };
     if path.is_dir() {
         eprintln!("edit: {}: Is a directory", path.display());
         return Parsed::Exit(ExitCode::FAILURE);
@@ -227,7 +236,7 @@ fn launch(quirks: &HashSet<&'static str>, launch: Launch) -> Parsed {
         return Parsed::Exit(ExitCode::FAILURE);
     }
     // edit never creates directories regardless of this quirk.
-    if !quirks.contains("create") && !path.exists() {
+    if !quirks.contains("create") && !exists {
         eprintln!(
             "edit: refusing to create new file: {}\npass `--quirks=create` to allow",
             path.display()
