@@ -11,7 +11,8 @@
 //! same two paths: the viewer on a tty, the stream otherwise.
 //!
 //! A directory argument goes down the non-tty path whatever stdout is,
-//! as a [`listing`] in place of the file body.
+//! as a [`listing`] in place of the file body, unless `-w` watches it: a
+//! live listing takes the viewer. [`route`] has the whole table.
 //!
 //! The viewer's keymap and terminal setup are in [`viewer`]; everything
 //! shares language detection via [`detect`].

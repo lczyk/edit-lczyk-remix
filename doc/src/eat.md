@@ -141,8 +141,9 @@ than the interval is simply run again when it returns; polls that find it
 still running do nothing.
 
 Live mode needs the viewer, so these error with exit code 2 rather than
-half-working: stdout not a tty, `--plain`, `--line-range`, no path, `-`,
-more than one path.
+half-working: stdout not a tty, `--plain`, `--line-range`, stdin (`-`, or no
+path with stdin piped in), more than one path. No path with nothing piped in
+watches the working directory.
 
 Without `-w` the viewer still polls a file every two seconds, but only to
 raise an `M` (modified on disk) status in the header; the buffer moves on `r`
