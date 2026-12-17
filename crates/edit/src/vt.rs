@@ -66,9 +66,10 @@ pub struct Csi {
 
 pub struct Parser {
     state: State,
-    /// When a trailing escape was first waited on, so that only its own
-    /// timeout, not a read cut short for another reason, makes it a key.
-    esc_since: Option<time::Instant>,
+    /// When the last input arrived, which for a trailing escape is when it
+    /// did: only its own timeout, not a read cut short for another reason,
+    /// makes it a key.
+    last_input: time::Instant,
     // Csi is not part of State, because it allows us
     // to more quickly erase and reuse the struct.
     csi: Csi,
@@ -83,7 +84,7 @@ impl Parser {
     pub fn new() -> Self {
         Self {
             state: State::Ground,
-            esc_since: None,
+            last_input: time::Instant::now(),
             csi: Csi { params: [0; 32], param_count: 0, private_byte: '\0', final_byte: '\0' },
         }
     }
@@ -93,12 +94,9 @@ impl Parser {
     /// We need this because of the ambiguity of whether a trailing
     /// escape character in an input is starting another escape sequence or
     /// is just the result of the user literally pressing the Escape key.
-    pub fn read_timeout(&mut self) -> std::time::Duration {
+    pub fn read_timeout(&self) -> std::time::Duration {
         match self.state {
-            State::Esc => {
-                let since = *self.esc_since.get_or_insert_with(time::Instant::now);
-                ESC_TIMEOUT.saturating_sub(since.elapsed())
-            }
+            State::Esc => ESC_TIMEOUT.saturating_sub(self.last_input.elapsed()),
             _ => time::Duration::MAX,
         }
     }
@@ -112,7 +110,7 @@ impl Parser {
         input: &'input str,
     ) -> Stream<'parser, 'input> {
         if !input.is_empty() {
-            self.esc_since = None;
+            self.last_input = time::Instant::now();
         }
         Stream { parser: self, input, off: 0 }
     }
@@ -175,11 +173,10 @@ impl<'input> Stream<'_, 'input> {
         // and there was indeed a timeout, we should be called with an empty
         // input. In that case we'll return the escape as its own token.
         if input.is_empty() && matches!(self.parser.state, State::Esc) {
-            if self.parser.esc_since.is_some_and(|since| since.elapsed() < ESC_TIMEOUT) {
+            if self.parser.last_input.elapsed() < ESC_TIMEOUT {
                 return None;
             }
             self.parser.state = State::Ground;
-            self.parser.esc_since = None;
             return Some(Token::Esc('\0'));
         }
 
@@ -441,7 +438,6 @@ mod tests {
     fn a_lone_escape_waits_out_its_own_timeout() {
         let mut p = Parser::new();
         assert!(p.parse("\x1b").next().is_none());
-        p.read_timeout();
         // A read cut short by something else, like a tick, is not the escape
         // timeout: the rest of the sequence may still be on its way.
         assert!(p.parse("").next().is_none());
