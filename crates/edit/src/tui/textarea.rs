@@ -351,17 +351,19 @@ impl Context<'_, '_> {
                     let lines = content.buffer.borrow().visual_line_count();
                     content.scroll_offset.y = (lines - node_prev.inner.height()).max(0);
                 } else if let Some(top) = top_row {
-                    // Near the end the last line stops at the bottom edge
-                    // rather than leaving blank rows below it.
                     let tb = content.buffer.borrow();
-                    let tail = (tb.visual_line_count() - node_prev.inner.height()).max(0);
-                    let row = match top {
+                    content.scroll_offset.y = match top {
                         // The caret's row, not the cursor's: at a wrap
                         // boundary the caret is drawn at the next row's start.
-                        TopRow::Caret => tb.caret_visual_pos().y,
+                        // Near the end the last line stops at the bottom edge
+                        // rather than leaving blank rows below it.
+                        TopRow::Caret => {
+                            let tail = (tb.visual_line_count() - node_prev.inner.height()).max(0);
+                            tb.caret_visual_pos().y.min(tail)
+                        }
+                        // The reader's own place, wherever they had scrolled.
                         TopRow::Line(y) => tb.resolve_logical_pos(Point { x: 0, y }).y,
                     };
-                    content.scroll_offset.y = row.min(tail);
                 } else if scroll_bound_to_tail {
                     let lines = content.buffer.borrow().visual_line_count();
                     let tail = (lines - node_prev.inner.height()).max(0);

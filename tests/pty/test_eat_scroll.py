@@ -212,3 +212,18 @@ def toggling_wrap_keeps_the_top_line_and_the_selection():
             copied = re.search(rb"\x1b]52;c;([A-Za-z0-9+/=]*)", ed.buf[mark:])
             expect(copied and b"row 100" in base64.b64decode(copied.group(1)),
                    "w dropped the selection")
+
+
+@test
+def toggling_wrap_near_the_end_keeps_the_top_line():
+    with tempfile.TemporaryDirectory() as d:
+        path = os.path.join(d, "rows.txt")
+        _write(path, ["row %03d" % i for i in range(1, 101)])
+        with Edit(["--eat", "--color", "never", "--wrap", "never", path], cols=40, rows=10) as ed:
+            for _ in range(97):
+                ed.send(b"j", settle=0.01)
+            rows = re.findall(rb"row (\d{3})", ed.screen())
+            expect(rows[:1] == [b"098"], f"setup: not scrolled to row 098: {rows[:2]!r}")
+            ed.send(b"w")
+            rows = re.findall(rb"row (\d{3})", ed.screen())
+            expect(rows[:1] == [b"098"], f"w pulled the view back: {rows[:2]!r}")

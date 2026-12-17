@@ -894,8 +894,8 @@ impl TextBuffer {
 
     /// Ask the TUI system to put `row` on the top edge of the viewport.
     /// Resolved once the textarea knows its width, so it lands on the right
-    /// row with wrap on, and near the end the last line stops at the bottom
-    /// edge rather than leaving blank rows below it.
+    /// row with wrap on. For the caret, near the end the last line stops at
+    /// the bottom edge rather than leaving blank rows below it.
     pub fn request_top_row(&mut self, row: TopRow) {
         self.wants_top_row = Some(row);
     }
