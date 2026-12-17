@@ -137,8 +137,8 @@ meaning seconds. Bare `-w` polls every second, or every
 are clamped, and a command or a directory is polled no faster than every
 250 ms, since each poll is a spawn (`git status`, for a directory inside a
 repository). The header says `live 500ms` while it is on. A command slower
-than the interval is simply run again when it returns; polls that find it
-still running do nothing.
+than the interval runs again one interval after it returns; polls that find
+it still running do nothing.
 
 Live mode needs the viewer, so these error with exit code 2 rather than
 half-working: stdout not a tty, `--plain`, `--line-range`, stdin (`-`, or no
