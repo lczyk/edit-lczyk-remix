@@ -145,12 +145,14 @@ def presses_read_together_apply_in_order():
         path = os.path.join(d, "rows.txt")
         _write(path, ["row %03d" % i for i in range(1, 101)])
         with Edit(["--eat", "--color", "never", path], cols=40, rows=10) as ed:
-            ed.send(b"jjjjj")
+            ed.send(b"G")
+            last_page = re.findall(rb"row (\d{3})", ed.screen())[:1]
+        with Edit(["--eat", "--color", "never", path], cols=40, rows=10) as ed:
+            ed.send(b"Gk")
             rows = re.findall(rb"row (\d{3})", ed.screen())
-            expect(rows[:1] == [b"006"], f"setup: not scrolled off the top: {rows[:2]!r}")
-            ed.send(b"Gg")
-            rows = re.findall(rb"row (\d{3})", ed.screen())
-            expect(rows[:1] == [b"001"], f"g after G did not end at the top: {rows[:2]!r}")
+            want = [b"%03d" % (int(last_page[0]) - 1)]
+            expect(rows[:1] == want, f"k after G: {rows[:2]!r}, want {want!r}")
+            ed.send(b"g")
             ed.send(b"kj")
             rows = re.findall(rb"row (\d{3})", ed.screen())
             expect(rows[:1] == [b"002"], f"k at the top then j: {rows[:2]!r}")

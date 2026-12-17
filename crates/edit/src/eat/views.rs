@@ -105,12 +105,9 @@ pub(crate) fn run_snapshot(
     // an error to exit with; one that is slow lands later, under
     // the `R` status.
     source.start().map_err(|e| io::Error::other(format!("{path_label}: {e}")))?;
-    let mut marker = match source.wait_up_to(RUN_GRACE) {
-        Some(Err(note)) => return Err(io::Error::other(format!("{path_label}: {note}"))),
-        Some(Ok(load)) => load_into(&buf, Ok(load), &mut lang, show_numbers, wrap)
-            .map_err(|e| io::Error::other(format!("{path_label}: {e}")))?,
-        None => Marker::None,
-    };
+    let first = source.wait_up_to(RUN_GRACE);
+    let mut marker = first_load(&buf, first, &mut lang, show_numbers, wrap)
+        .map_err(|e| io::Error::other(format!("{path_label}: {e}")))?;
 
     let mut wrap = wrap;
     let mut last_poll = Instant::now();
@@ -260,6 +257,22 @@ fn begin_load(source: &mut Source, grace: Duration) -> Option<Result<Load, Strin
         return Some(Err(note));
     }
     source.wait_up_to(grace)
+}
+
+/// The first load, if it landed within the grace period. Unlike a reload, a
+/// failure here is the viewer's to exit with rather than a note.
+fn first_load(
+    buf: &RcTextBuffer,
+    load: Option<Result<Load, String>>,
+    lang: &mut Option<&'static Language>,
+    show_numbers: bool,
+    wrap: bool,
+) -> Result<Marker, String> {
+    match load {
+        Some(Err(note)) => Err(note),
+        Some(load) => load_into(buf, load, lang, show_numbers, wrap),
+        None => Ok(Marker::None),
+    }
 }
 
 /// A landed reload into the buffer. A read that fails leaves the buffer
@@ -419,7 +432,7 @@ mod tests {
     fn a_failed_read_is_an_error_on_the_first_load_and_a_note_after() {
         let buf = TextBuffer::new_rc(false).unwrap();
         let mut lang = None;
-        assert!(load_into(&buf, broken(), &mut lang, false, false).is_err());
+        assert!(first_load(&buf, Some(broken()), &mut lang, false, false).is_err());
         assert!(matches!(apply(&buf, broken(), &mut lang, false, false), Marker::Note(_)));
         assert!(buf.borrow().is_read_only());
     }
