@@ -98,26 +98,31 @@ pub(crate) fn classify(k: InputKey) -> Option<ViewerKey> {
 /// in the hundreds of milliseconds the textarea's ~60ms scroll lerp lands
 /// between ticks, so the viewport sits still and then jumps, which reads
 /// as stutter rather than motion. Snapping per tick is what gives the
-/// steady cadence. The editor's own animations are unaffected -- the
-/// previous value is restored here.
+/// steady cadence. Colour follows eat's own `--color` / `NO_COLOR` choice.
+/// The editor's own settings are unaffected -- the previous values are
+/// restored here.
 pub(crate) struct ViewerSession {
     prev_no_animations: bool,
+    prev_no_color: bool,
     _deinit: crate::sys::Deinit,
 }
 
 impl ViewerSession {
-    pub fn begin() -> std::io::Result<Self> {
+    pub fn begin(use_color: bool) -> std::io::Result<Self> {
         let _deinit = crate::sys::init();
         crate::sys::switch_modes()?;
         let prev_no_animations = crate::glyphs::no_animations();
+        let prev_no_color = crate::glyphs::no_color();
         crate::glyphs::set_no_animations(true);
-        Ok(Self { prev_no_animations, _deinit })
+        crate::glyphs::set_no_color(!use_color);
+        Ok(Self { prev_no_animations, prev_no_color, _deinit })
     }
 }
 
 impl Drop for ViewerSession {
     fn drop(&mut self) {
         crate::glyphs::set_no_animations(self.prev_no_animations);
+        crate::glyphs::set_no_color(self.prev_no_color);
     }
 }
 

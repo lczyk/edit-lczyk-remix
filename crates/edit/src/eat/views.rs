@@ -72,14 +72,11 @@ const RUN_GRACE: Duration = Duration::from_millis(40);
 /// that finds one in flight does nothing.
 ///
 /// `editable` is whether `e` may hand the source to the editor.
-///
-/// Scope dropped (TODO(lczyk)):
-/// - `--color=never` override. edit's tui has no plain-mode toggle yet.
 pub(crate) fn run_snapshot(
     mut source: Source,
     lang: Option<&'static Language>,
     show_numbers: bool,
-    _use_color: bool,
+    use_color: bool,
     wrap: bool,
     watch: Option<Duration>,
     editable: bool,
@@ -120,7 +117,7 @@ pub(crate) fn run_snapshot(
     let tick_override =
         std::rc::Rc::new(std::cell::Cell::new(source.is_running().then_some(RUN_POLL)));
 
-    let _session = viewer::ViewerSession::begin()?;
+    let _session = viewer::ViewerSession::begin(use_color)?;
     let mut outcome = Outcome::Quit;
     // The textarea's top visual row as last painted: what the reader sees
     // when they press a key.
