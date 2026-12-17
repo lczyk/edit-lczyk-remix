@@ -344,9 +344,11 @@ class Edit:
         (a cli error) never probes: its output is then all in `buf`.
         """
         deadline = time.monotonic() + 5.0
-        while b"\x1b[c" not in self.buf[mark:] and time.monotonic() < deadline:
+        while b"\x1b[c" not in self.buf[mark:]:
             if not self._read(0.05) and self.wait_exit(0) is not None:
                 return
+            if time.monotonic() >= deadline:
+                raise ExpectError("no terminal probe within 5s, and the child is still running")
         for reply in probe_replies(ambiguous_width):
             try:
                 os.write(self.fd, reply)

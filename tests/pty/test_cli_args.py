@@ -137,19 +137,15 @@ def goto_at_a_wrap_boundary_puts_the_caret_row_on_top():
 
 
 @test
-def an_unreadable_path_is_an_error_not_a_missing_file():
+def a_path_that_cannot_be_looked_up_is_an_error_not_a_missing_file():
+    # A symlink loop fails the lookup for any user, root included, which a
+    # chmod'ed directory does not.
     with tempfile.TemporaryDirectory() as tmp:
-        locked = os.path.join(tmp, "locked")
-        os.mkdir(locked)
-        with open(os.path.join(locked, "notes.txt"), "w") as f:
-            f.write("x\n")
-        os.chmod(locked, 0)
-        try:
-            rc, _out, err = _run_cli([os.path.join(locked, "notes.txt")])
-        finally:
-            os.chmod(locked, 0o755)
+        loop = os.path.join(tmp, "loop.txt")
+        os.symlink(loop, loop)
+        rc, _out, err = _run_cli([loop])
         expect(rc == 1, f"expected exit code 1, got {rc}")
-        expect(b"refusing to create" not in err and b"ermission denied" in err,
+        expect(b"refusing to create" not in err and b"symbolic links" in err,
                f"expected the lookup error: {err!r}")
 
 

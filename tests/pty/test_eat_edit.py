@@ -93,10 +93,14 @@ def e_without_a_file_leaves_a_clicked_view_where_it_is():
     # jump back would have to draw the clicked row again.
     with Edit(["--eat", "--color", "never", "-x", "--", "seq", "-f", "row %03g", "1", "100"],
               cols=60, rows=12) as ed:
+        mark = ed.mark()
         ed.send(b"\x1b[<0;10;4M")
         ed.send(b"\x1b[<0;10;4m")
+        expect(b"\x1b[?25h" in ed.buf[mark:], "setup: the click did not focus the textarea")
+        mark = ed.mark()
         for _ in range(30):
             ed.send(b"j", settle=0.02)
+        expect(b"row 031" in ed.plain_since(mark), "setup: j did not scroll the click away")
         for key in (b"e", b"x", "\u00a7".encode()):
             mark = ed.mark()
             ed.send(key)
