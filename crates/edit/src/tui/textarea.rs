@@ -332,12 +332,19 @@ impl Context<'_, '_> {
                     // A reflow follows the cursor only where the cursor is the
                     // reader's place: not unfocused, and not in a pager, whose
                     // cursor stays parked however it got focus.
+                    // There the top row is the place, and a reflow keeps
+                    // what was on it on top.
                     let follow = content.has_focus && !tb.viewport_is_place();
-                    make_cursor_visible |= tb.set_width(text_width) && follow;
+                    let place = (tb.viewport_is_place() && tb.width() != text_width).then(|| {
+                        tb.resolve_visual_pos(Point { x: 0, y: content.scroll_offset.y }).0
+                    });
+                    let reflowed = tb.set_width(text_width);
+                    make_cursor_visible |= reflowed && follow;
                     scroll_delta_x = tb.take_scroll_delta_x_request();
                     scroll_delta_y = tb.take_scroll_delta_y_request();
                     scroll_to_tail = tb.take_scroll_to_tail_request();
-                    top_row = tb.take_top_row_request();
+                    top_row =
+                        tb.take_top_row_request().or(place.filter(|_| reflowed).map(TopRow::At));
                     scroll_bound_to_tail = tb.take_scroll_bound_to_tail_request();
                 }
 
@@ -362,14 +369,21 @@ impl Context<'_, '_> {
                             tb.caret_visual_pos().y.min(tail)
                         }
                         // The reader's own place, wherever they had scrolled.
-                        TopRow::Line(y) => tb.resolve_logical_pos(Point { x: 0, y }).y,
+                        TopRow::At(pos) => tb.resolve_logical_pos(pos).y,
                     };
-                } else if scroll_bound_to_tail {
+                } else if !scroll_bound_to_tail
+                    && scroll_delta_x == 0
+                    && scroll_delta_y == 0
+                    && make_cursor_visible
+                {
+                    self.textarea_make_cursor_visible(content, &node_prev);
+                }
+                // After a top row too: a place a reload has cut away below
+                // would leave the viewport blank.
+                if scroll_bound_to_tail {
                     let lines = content.buffer.borrow().visual_line_count();
                     let tail = (lines - node_prev.inner.height()).max(0);
                     content.scroll_offset.y = content.scroll_offset.y.min(tail);
-                } else if scroll_delta_x == 0 && scroll_delta_y == 0 && make_cursor_visible {
-                    self.textarea_make_cursor_visible(content, &node_prev);
                 }
             } else {
                 crate::sanity_assert!(textarea_prev_node_kind, false, "prev node not a textarea");

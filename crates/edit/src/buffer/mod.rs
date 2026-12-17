@@ -388,8 +388,8 @@ pub type RcTextBuffer = Rc<TextBufferCell>;
 pub enum TopRow {
     /// The row the caret is drawn on.
     Caret,
-    /// The first row of a logical line.
-    Line(CoordType),
+    /// The row a logical position is drawn on.
+    At(Point),
 }
 
 /// A text buffer for a text editor.
@@ -806,9 +806,11 @@ impl TextBuffer {
         (c.logical_pos, c.visual_pos)
     }
 
-    /// The visual position of logical `pos`, without moving the cursor.
+    /// Where logical `pos` is drawn, without moving the cursor. At a wrap
+    /// boundary that is the start of the next row, as for the caret.
     pub fn resolve_logical_pos(&self, pos: Point) -> Point {
-        self.cursor_move_to_logical_internal(self.cursor, pos).visual_pos
+        let cursor = self.cursor_move_to_logical_internal(self.cursor, pos);
+        self.canonicalize_wrap_boundary(cursor).visual_pos
     }
 
     /// Byte offset of the cursor inside the buffer.
@@ -954,6 +956,10 @@ impl TextBuffer {
     /// Ideally this would be a pure UI concern, but the text buffer needs this
     /// so that it can abstract away  visual cursor movement such as "go a line up".
     /// What would that even mean if it didn't know how wide a line is?
+    pub fn width(&self) -> CoordType {
+        self.width
+    }
+
     pub fn set_width(&mut self, width: CoordType) -> bool {
         if width <= 0 || width == self.width {
             false

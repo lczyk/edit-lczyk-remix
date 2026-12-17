@@ -198,17 +198,23 @@ def toggling_wrap_keeps_the_top_line_and_the_selection():
 
     with tempfile.TemporaryDirectory() as d:
         path = os.path.join(d, "rows.txt")
-        # the first line wraps, so rows and lines differ above the top line
-        _write(path, ["row 001 " + "x" * 100] + ["row %03d" % i for i in range(2, 101)])
+        # The first line wraps, so rows and lines differ above the top line.
+        # Line 32's tail is past the right edge, and shows only wrapped.
+        lines = ["row %03d" % i for i in range(1, 101)]
+        lines[0] += " " + "x" * 100
+        lines[31] += " " + "y" * 40 + "TAIL"
+        _write(path, lines)
         with Edit(["--eat", "--color", "never", "--wrap", "never", path], cols=40, rows=10) as ed:
             for _ in range(30):
                 ed.send(b"j", settle=0.02)
             ed.send(primary("a"))
-            for state in ("on", "off"):
+            for wrapped in (True, False):
                 ed.send(b"w")
+                screen = ed.screen()
+                expect((b"TAIL" in screen) == wrapped, f"w did not set wrap {wrapped}")
                 # a selection shows its spaces as middle dots
-                rows = re.findall(rb"row(?: |\xc2\xb7)(\d{3})", ed.screen())
-                expect(rows[:1] == [b"031"], f"w ({state}) moved the view: {rows[:2]!r}")
+                rows = re.findall(rb"row(?: |\xc2\xb7)(\d{3})", screen)
+                expect(rows[:1] == [b"031"], f"w ({wrapped}) moved the view: {rows[:2]!r}")
             mark = ed.mark()
             ed.send(primary("c"))
             copied = re.search(rb"\x1b]52;c;([A-Za-z0-9+/=]*)", ed.buf[mark:])
@@ -220,15 +226,41 @@ def toggling_wrap_keeps_the_top_line_and_the_selection():
 def toggling_wrap_near_the_end_keeps_the_top_line():
     with tempfile.TemporaryDirectory() as d:
         path = os.path.join(d, "rows.txt")
-        _write(path, ["row %03d" % i for i in range(1, 101)])
+        lines = ["row %03d" % i for i in range(1, 101)]
+        lines[98] += " " + "y" * 40 + "TAIL"
+        _write(path, lines)
         with Edit(["--eat", "--color", "never", "--wrap", "never", path], cols=40, rows=10) as ed:
             for _ in range(97):
                 ed.send(b"j", settle=0.01)
-            rows = re.findall(rb"row (\d{3})", ed.screen())
+            screen = ed.screen()
+            rows = re.findall(rb"row (\d{3})", screen)
             expect(rows[:1] == [b"098"], f"setup: not scrolled to row 098: {rows[:2]!r}")
+            expect(b"TAIL" not in screen, "setup: the wide line shows unwrapped")
             ed.send(b"w")
-            rows = re.findall(rb"row (\d{3})", ed.screen())
+            screen = ed.screen()
+            expect(b"TAIL" in screen, "w did not wrap")
+            rows = re.findall(rb"row (\d{3})", screen)
             expect(rows[:1] == [b"098"], f"w pulled the view back: {rows[:2]!r}")
+
+
+@test
+def a_resize_keeps_the_top_line_when_lines_wrap():
+    from framework import _set_winsize
+
+    with tempfile.TemporaryDirectory() as d:
+        path = os.path.join(d, "rows.txt")
+        lines = ["row %03d" % i for i in range(1, 41)]
+        lines[0] += " " + "x" * 80
+        _write(path, lines)
+        with Edit(["--eat", "--color", "never", "--wrap", "always", path], cols=34, rows=8) as ed:
+            for _ in range(5):
+                ed.send(b"j", settle=0.02)
+            rows = re.findall(rb"row (\d{3})", ed.screen())
+            expect(rows[:1] == [b"003"], f"setup: not scrolled to row 003: {rows[:2]!r}")
+            ed.cols = 100
+            _set_winsize(ed.fd, ed.cols, ed.rows)
+            rows = re.findall(rb"row (\d{3})", ed.screen())
+            expect(rows[:1] == [b"003"], f"the resize moved the view: {rows[:2]!r}")
 
 
 @test

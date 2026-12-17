@@ -164,7 +164,7 @@ pub(crate) fn run_snapshot(
                     let mut b = buf.borrow_mut();
                     let (top, _) = b.resolve_visual_pos(Point { x: 0, y: top_row });
                     b.set_word_wrap(wrap);
-                    b.request_top_row(TopRow::Line(top.y));
+                    b.request_top_row(TopRow::At(top));
                     ctx.needs_rerender();
                 }
                 // A load already in flight is the reload; nothing more.
