@@ -1067,17 +1067,8 @@ impl TextBuffer {
         self.wrapped_view = None;
 
         if force || self.word_wrap_column != word_wrap_column_before {
-            // Recalculate the cursor position.
-            self.cursor = self.cursor_move_to_logical_internal(
-                if self.word_wrap_column > 0 {
-                    Default::default()
-                } else {
-                    self.goto_line_start(self.cursor, self.cursor.logical_pos.y)
-                },
-                self.cursor.logical_pos,
-            );
-
-            // Recalculate the line statistics.
+            // Recalculate the line statistics first: the cursor is published
+            // through the checks, which compare it against them.
             if self.word_wrap_column > 0 {
                 // From the document start, not from `self.cursor`. This is an
                 // absolute count, and `visual_pos.y` is derived by relative
@@ -1090,6 +1081,17 @@ impl TextBuffer {
             } else {
                 self.stats.visual_lines = self.stats.logical_lines;
             }
+
+            // Recalculate the cursor position.
+            let cursor = self.cursor_move_to_logical_internal(
+                if self.word_wrap_column > 0 {
+                    Default::default()
+                } else {
+                    self.goto_line_start(self.cursor, self.cursor.logical_pos.y)
+                },
+                self.cursor.logical_pos,
+            );
+            self.set_cursor_internal(cursor);
         }
     }
 
@@ -1667,6 +1669,15 @@ impl TextBuffer {
             "cursor.visual_pos.x={} word_wrap_column={}",
             cursor.visual_pos.x,
             self.word_wrap_column
+        );
+        // Measured without the line walk: unwrapped, a row is a line, whatever
+        // layout the cursor was carried over from.
+        crate::sanity_check!(
+            unwrapped_rows_are_lines,
+            self.word_wrap_column > 0 || cursor.visual_pos.y == cursor.logical_pos.y,
+            "visual={:?} logical={:?}",
+            cursor.visual_pos,
+            cursor.logical_pos
         );
         crate::sanity_check!(
             cursor_visual_y_in_bounds,
@@ -2800,6 +2811,24 @@ mod tests {
         tb.redo_stack.clear();
         tb.last_history_type = HistoryType::Other;
         tb
+    }
+
+    #[cfg(feature = "sanity")]
+    #[test]
+    fn unwrapping_puts_a_line_start_cursor_on_its_line() {
+        use stdext::sanity::capture;
+
+        let ((), msgs) = capture::trips(|| {
+            let mut tb = buf_loaded(&format!("{}\nb\nc\nd\n", "a".repeat(100)));
+            tb.set_word_wrap(true);
+            tb.set_width(40);
+            tb.cursor_move_to_logical(Point { x: 0, y: 2 });
+            assert_eq!(tb.cursor_visual_pos().y, 4);
+            tb.set_word_wrap(false);
+            tb.set_width(40);
+        });
+        // The hole: the check sees the stale row the reflow carried over.
+        assert!(capture::fired(&msgs, "unwrapped_rows_are_lines"), "{msgs:?}");
     }
 
     /// Loads `text` through the real file path, byte for byte.
