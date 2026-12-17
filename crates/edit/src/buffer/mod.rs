@@ -1743,6 +1743,25 @@ impl TextBuffer {
             );
         }
 
+        // Sanity (B): the same, walked from the document start. The check above
+        // resumes from the cursor's own line start, so it agrees with any walk
+        // that went wrong before reaching that line. Small documents only: this
+        // runs on every cursor move.
+        #[cfg(feature = "sanity")]
+        if self.word_wrap_column > 0 && self.text_length() <= 256 * KIBI {
+            let fresh = self.cursor_move_to_logical_internal(Cursor::default(), cursor.logical_pos);
+            let stored_caret = self.canonicalize_wrap_boundary(cursor).visual_pos;
+            let fresh_caret = self.canonicalize_wrap_boundary(fresh).visual_pos;
+            crate::sanity_check!(
+                cursor_row_matches_a_fresh_walk,
+                fresh_caret == stored_caret,
+                "stored vp={:?} fresh vp={:?} logical={:?}",
+                stored_caret,
+                fresh_caret,
+                cursor.logical_pos
+            );
+        }
+
         self.cursor = cursor;
     }
 
@@ -2844,6 +2863,26 @@ mod tests {
         tb.redo_stack.clear();
         tb.last_history_type = HistoryType::Other;
         tb
+    }
+
+    #[cfg(feature = "sanity")]
+    #[test]
+    fn a_move_down_from_mid_row_keeps_its_row() {
+        use stdext::sanity::capture;
+
+        let text = format!("{}{}\nb\nc\nd\n", "hi hi hi hi hi hi ", "z".repeat(45));
+        let ((), msgs) = capture::trips(|| {
+            for x in 0..63 {
+                let mut tb = buf_loaded(&text);
+                tb.set_word_wrap(true);
+                tb.set_width(34);
+                tb.cursor_move_to_logical(Point { x, y: 0 });
+                tb.cursor_move_to_logical(Point { x: 0, y: 2 });
+            }
+        });
+        // The hole: a move resumed from a cursor with a wrap opportunity
+        // behind it counts a row too many.
+        assert!(capture::fired(&msgs, "cursor_row_matches_a_fresh_walk"), "{msgs:?}");
     }
 
     #[cfg(feature = "sanity")]
