@@ -134,3 +134,18 @@ def keys_read_together_each_count():
             expect(rows[:1] == [b"006"], f"five presses in one read: {rows[:2]!r}")
             ed.send(b"jq")
             expect(ed._wait_exit(1.0), "q after j in the same read did not quit")
+
+
+@test
+def presses_read_together_apply_in_order():
+    import re
+    with tempfile.TemporaryDirectory() as d:
+        path = os.path.join(d, "rows.txt")
+        _write(path, ["row %03d" % i for i in range(1, 101)])
+        with Edit(["--eat", "--color", "never", path], cols=40, rows=10) as ed:
+            ed.send(b"Gg")
+            rows = re.findall(rb"row (\d{3})", ed.screen())
+            expect(rows[:1] == [b"001"], f"g after G did not end at the top: {rows[:2]!r}")
+            ed.send(b"kj")
+            rows = re.findall(rb"row (\d{3})", ed.screen())
+            expect(rows[:1] == [b"002"], f"k at the top then j: {rows[:2]!r}")

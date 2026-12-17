@@ -138,17 +138,12 @@ pub(crate) fn run_snapshot(
 
         // The textarea is mounted unfocused (no cursor block painted), so
         // it ignores keys and we translate them to scroll requests here.
-        // Every press counts, including several read in one go.
-        let actions: Vec<ViewerKey> = ctx
-            .key_presses()
-            .filter_map(viewer::classify)
-            .filter(|&action| editable || action != ViewerKey::Edit)
-            .collect();
-        if !actions.is_empty() {
+        if let Some(k) = ctx.keyboard_input()
+            && let Some(action) = viewer::classify(k)
+            && (editable || action != ViewerKey::Edit)
+        {
+            let body_h = (ctx.size().height - 1).max(1) as CoordType;
             ctx.set_input_consumed();
-        }
-        let body_h = (ctx.size().height - 1).max(1) as CoordType;
-        for action in actions {
             match action {
                 ViewerKey::Quit => return ControlFlow::Break(()),
                 ViewerKey::Edit => {

@@ -30,8 +30,9 @@
 //! message prints -- otherwise the alt-screen leave scrolls it away. The
 //! previous hook is restored on return.
 //!
-//! [`mount`] returns when the draw callback returns
-//! [`ControlFlow::Break`] or stdin closes.
+//! [`mount`] returns as soon as the draw callback returns
+//! [`ControlFlow::Break`] -- input read after it is dropped -- or stdin
+//! closes.
 
 use std::io;
 use std::ops::ControlFlow;
@@ -193,8 +194,7 @@ where
 
     sys::inject_window_size_into_stdin();
 
-    let mut exit = false;
-    while !exit {
+    loop {
         {
             let scratch = scratch_arena(None);
             let mut timeout = vt_parser.read_timeout().min(tui.read_timeout());
@@ -208,7 +208,7 @@ where
                 break;
             };
             let vt_iter = vt_parser.parse(&inp);
-            let mut iter = input_parser.parse(vt_iter);
+            let mut iter = PerChar { inner: input_parser.parse(vt_iter), rest: "" };
             let mut absorbed = false;
             let mut drew = false;
             while {
@@ -220,7 +220,7 @@ where
                     drew = true;
                     let mut ctx = tui.create_context(event);
                     if draw(&mut ctx).is_break() {
-                        exit = true;
+                        return Ok(());
                     }
                 }
                 more
@@ -235,7 +235,7 @@ where
         while tui.needs_settling() {
             let mut ctx = tui.create_context(None);
             if draw(&mut ctx).is_break() {
-                exit = true;
+                return Ok(());
             }
         }
 
@@ -246,4 +246,54 @@ where
     }
 
     Ok(())
+}
+
+/// Splits each text chunk into one event per character. A mount has keys
+/// but no text field, and presses that land in one read arrive as one
+/// chunk, which the tui only reads as a key when it is a single character.
+/// A frame per character also keeps them in order: each press sees the
+/// scroll the one before it asked for.
+struct PerChar<'input, I> {
+    inner: I,
+    rest: &'input str,
+}
+
+impl<'input, I: Iterator<Item = input::Input<'input>>> Iterator for PerChar<'input, I> {
+    type Item = input::Input<'input>;
+
+    fn next(&mut self) -> Option<Self::Item> {
+        if self.rest.is_empty() {
+            match self.inner.next()? {
+                input::Input::Text(text) => self.rest = text,
+                other => return Some(other),
+            }
+        }
+        let len = self.rest.chars().next().map_or(0, char::len_utf8);
+        let (head, rest) = self.rest.split_at(len);
+        self.rest = rest;
+        Some(input::Input::Text(head))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::input::{Input, vk};
+
+    fn split(events: Vec<Input<'_>>) -> Vec<String> {
+        PerChar { inner: events.into_iter(), rest: "" }
+            .map(|e| match e {
+                Input::Text(t) => t.to_string(),
+                Input::Keyboard(k) => format!("{k:?}"),
+                _ => unreachable!(),
+            })
+            .collect()
+    }
+
+    #[test]
+    fn text_splits_per_character_and_keeps_its_place() {
+        let up = format!("{:?}", vk::UP);
+        let got = split(vec![Input::Text("j\u{e9}"), Input::Keyboard(vk::UP), Input::Text("q")]);
+        assert_eq!(got, ["j", "\u{e9}", up.as_str(), "q"]);
+    }
 }

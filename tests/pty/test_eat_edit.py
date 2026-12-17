@@ -86,3 +86,25 @@ def terminal_is_restored_after_the_editor_exits():
             while not ed._wait_exit(0.05) and time.monotonic() < deadline:
                 pass
             expect(termios.tcgetattr(ed.fd)[3] & termios.ICANON, "the terminal was left in raw mode")
+
+
+@test
+def e_after_a_scroll_in_the_same_read_opens_the_scrolled_line():
+    with tempfile.TemporaryDirectory() as d:
+        path = os.path.join(d, "rows.txt")
+        _write_rows(path, 100)
+        with Edit(["--eat", "--color", "never", path], cols=60, rows=12) as ed:
+            ed.send(b"jjje")
+            ed.send(PROBE_REPLIES)
+            ed.send(b"Z")
+            expect(b"Zrow 004" in ed.screen(), "e did not see the scroll read with it")
+
+
+@test
+def quit_wins_over_a_later_press_in_the_same_read():
+    with tempfile.TemporaryDirectory() as d:
+        path = os.path.join(d, "rows.txt")
+        _write_rows(path, 5)
+        with Edit(["--eat", "--color", "never", path], cols=60, rows=10) as ed:
+            ed.send(b"qe")
+            expect(ed._wait_exit(1.0), "q followed by e did not quit")
