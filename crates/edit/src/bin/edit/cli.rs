@@ -134,7 +134,8 @@ pub(crate) fn parse_args() -> Parsed {
                 let arg = arg.to_string_lossy();
                 return usage_error(format_args!(
                     "unknown option {arg:?}\n\
-                     try 'edit --help', or 'edit -- {arg}' to open a file with that name"
+                     try 'edit --help', or 'edit --quirks=-safe-filenames -- {arg}' to open a \
+                     file with that name"
                 ));
             }
         }
@@ -373,7 +374,8 @@ fn help_text() -> String {
         "                     Use --list-languages=FORMAT or -L=FORMAT to pick.\n",
         "    --               End of options. Subsequent arguments are treated as\n",
         "                     file names even if they start with `-`.\n",
-        "                     Example: `edit -- --version` opens a file called `--version`.\n",
+        "                     Example: `edit --quirks=-safe-filenames -- --version`\n",
+        "                     opens a file called `--version` (the name needs the quirk).\n",
         "    --quirks=LIST    Comma-separated toggles. `NAME` enables, `-NAME` disables.\n",
         "                     Defaults shown in [brackets]. Known quirks:\n",
         "                       [on]  unicode        -- render UI with unicode glyphs\n",
