@@ -102,12 +102,17 @@ pub(crate) fn run_snapshot(
     }
 
     // The first load. A source that cannot be started or read at all is
-    // an error to exit with; one that is slow lands later, under
-    // the `R` status.
-    source.start().map_err(|e| io::Error::other(format!("{path_label}: {e}")))?;
+    // an error to exit with, as there is nothing to show. One that is slow
+    // lands later, under the `R` status, and is still the first.
+    let fail = |e: String| io::Error::other(format!("{path_label}: {e}"));
+    source.start().map_err(fail)?;
     let first = source.wait_up_to(RUN_GRACE);
-    let mut marker = first_load(&buf, first, &mut lang, show_numbers, wrap)
-        .map_err(|e| io::Error::other(format!("{path_label}: {e}")))?;
+    let mut first_pending = first.is_none();
+    let mut first_failed = None;
+    let mut marker = match first {
+        Some(load) => load_into(&buf, load, &mut lang, show_numbers, wrap).map_err(fail)?,
+        None => Marker::None,
+    };
 
     let mut wrap = wrap;
     let mut last_poll = Instant::now();
@@ -194,7 +199,17 @@ pub(crate) fn run_snapshot(
         // A load in flight: has it landed? Checked every frame, and frames
         // come every RUN_POLL while one is out.
         if let Some(load) = source.poll() {
-            marker = apply(&buf, load, &mut lang, show_numbers, wrap);
+            marker = if std::mem::take(&mut first_pending) {
+                match load_into(&buf, load, &mut lang, show_numbers, wrap) {
+                    Ok(marker) => marker,
+                    Err(e) => {
+                        first_failed = Some(e);
+                        return ControlFlow::Break(());
+                    }
+                }
+            } else {
+                apply(&buf, load, &mut lang, show_numbers, wrap)
+            };
             last_poll = Instant::now();
             touched = true;
         }
@@ -247,7 +262,10 @@ pub(crate) fn run_snapshot(
 
         ControlFlow::Continue(())
     })?;
-    Ok(outcome)
+    match first_failed {
+        Some(e) => Err(fail(e)),
+        None => Ok(outcome),
+    }
 }
 
 /// Start a load and give it `grace` to land. `Some` is a result to apply
@@ -258,22 +276,6 @@ fn begin_load(source: &mut Source, grace: Duration) -> Option<Result<Load, Strin
         return Some(Err(note));
     }
     source.wait_up_to(grace)
-}
-
-/// The first load, if it landed within the grace period. Unlike a reload, a
-/// failure here is the viewer's to exit with rather than a note.
-fn first_load(
-    buf: &RcTextBuffer,
-    load: Option<Result<Load, String>>,
-    lang: &mut Option<&'static Language>,
-    show_numbers: bool,
-    wrap: bool,
-) -> Result<Marker, String> {
-    match load {
-        Some(Err(note)) => Err(note),
-        Some(load) => load_into(buf, load, lang, show_numbers, wrap),
-        None => Ok(Marker::None),
-    }
 }
 
 /// A landed reload into the buffer. A read that fails leaves the buffer
@@ -290,7 +292,8 @@ fn apply(
 
 /// A landed load into the buffer, keeping the viewport. Returns the
 /// marker to show: what the load had to say, or none. An unchanged load
-/// leaves the buffer alone, it already shows the content.
+/// leaves the buffer alone, it already shows the content. A load that
+/// failed, or a read that does, is the error.
 fn load_into(
     buf: &RcTextBuffer,
     load: Result<Load, String>,
@@ -299,7 +302,7 @@ fn load_into(
     wrap: bool,
 ) -> Result<Marker, String> {
     let snapshot = match load {
-        Err(note) => return Ok(Marker::Note(note)),
+        Err(note) => return Err(note),
         Ok(Load::Unchanged(failure)) => return Ok(note_of(failure)),
         Ok(Load::New(snapshot)) => snapshot,
     };
@@ -433,7 +436,8 @@ mod tests {
     fn a_failed_read_is_an_error_on_the_first_load_and_a_note_after() {
         let buf = TextBuffer::new_rc(false).unwrap();
         let mut lang = None;
-        assert!(first_load(&buf, Some(broken()), &mut lang, false, false).is_err());
+        assert!(load_into(&buf, broken(), &mut lang, false, false).is_err());
+        assert!(load_into(&buf, Err("gone".into()), &mut lang, false, false).is_err());
         assert!(matches!(apply(&buf, broken(), &mut lang, false, false), Marker::Note(_)));
         assert!(buf.borrow().is_read_only());
     }
