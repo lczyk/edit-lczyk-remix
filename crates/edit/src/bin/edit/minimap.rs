@@ -38,16 +38,22 @@ impl MinimapState {
         self.suppressed
     }
 
+    /// No rail: the document is past [`MAX_MINIMAP_BYTES`].
+    pub fn suppress(&mut self) {
+        self.cells.clear();
+        self.suppressed = true;
+        self.content_rows = 0;
+        self.max_visual_width = 0;
+    }
+
     /// Recompute from scratch. `bytes` is the whole document, `tab_size` the
     /// editor's tab width, `target_width` the intended cell width (1 or 2).
     pub fn rebuild(&mut self, bytes: &[u8], tab_size: u32, target_width: u8) {
-        self.cells.clear();
         if bytes.len() > MAX_MINIMAP_BYTES {
-            self.suppressed = true;
-            self.content_rows = 0;
-            self.max_visual_width = 0;
+            self.suppress();
             return;
         }
+        self.cells.clear();
         self.suppressed = false;
         let lines = split_lines(bytes);
         self.content_rows = lines.len() as u32;

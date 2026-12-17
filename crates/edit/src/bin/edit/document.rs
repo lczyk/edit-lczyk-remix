@@ -100,8 +100,9 @@ impl Debounced {
         self.since.is_some_and(|t| t.elapsed() >= debounce)
     }
 
-    /// Called by the rebuild itself.
-    fn clear(&mut self) {
+    /// Called by the rebuild itself, with the generation it was built from.
+    fn clear(&mut self, generation: u32) {
+        self.last_generation = generation;
         self.since = None;
     }
 }
@@ -199,7 +200,7 @@ impl Document {
             self.baseline = Some(BaselineState::load(&self.path));
         }
         let baseline = self.baseline.as_ref().unwrap();
-        self.gutter.clear();
+        self.gutter.clear(self.buffer.borrow().generation());
         let Some(bytes) = baseline.bytes.as_deref() else {
             self.buffer.borrow_mut().clear_gutter_marks();
             return;
@@ -235,14 +236,20 @@ impl Document {
     }
 
     pub fn minimap_refresh(&mut self) {
-        self.minimap_debounce.clear();
         let mut tb = self.buffer.borrow_mut();
+        self.minimap_debounce.clear(tb.generation());
         if self.minimap_target_width == 0 {
             tb.clear_minimap_cells();
             self.minimap.cells.clear();
             return;
         }
         let len = tb.text_length();
+        // Before the copy: the document can be far larger than the limit.
+        if len > crate::minimap::MAX_MINIMAP_BYTES {
+            self.minimap.suppress();
+            tb.clear_minimap_cells();
+            return;
+        }
         let tab_size = tb.tab_size() as u32;
         let mut bytes = Vec::with_capacity(len);
         tb.copy_all_bytes(&mut bytes);
@@ -323,7 +330,7 @@ impl Document {
     }
 
     pub fn language_redetect(&mut self) {
-        self.language.clear();
+        self.language.clear(self.buffer.borrow().generation());
         self.update_language();
     }
 
@@ -423,7 +430,7 @@ mod tests {
     fn debounce_ignores_a_repeated_generation() {
         let mut d = Debounced::default();
         d.check(7);
-        d.clear();
+        d.clear(7);
         d.check(7);
         assert!(!d.is_due(NONE), "same generation is not a new edit");
     }
@@ -432,10 +439,19 @@ mod tests {
     fn debounce_rearms_after_a_rebuild() {
         let mut d = Debounced::default();
         d.check(1);
-        d.clear();
+        d.clear(1);
         assert!(!d.is_due(NONE));
         d.check(2);
         assert!(d.is_due(NONE), "a later edit must schedule another rebuild");
+    }
+
+    #[test]
+    fn debounce_a_rebuild_unprompted_consumes_its_generation() {
+        // The first minimap build runs before any check has seen the buffer.
+        let mut d = Debounced::default();
+        d.clear(5);
+        d.check(5);
+        assert!(!d.is_due(NONE), "rebuilt from generation 5 already");
     }
 
     #[test]
