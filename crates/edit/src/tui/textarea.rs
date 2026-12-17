@@ -217,6 +217,18 @@ impl Context<'_, '_> {
         self.textarea_internal(classname, TextBufferPayload::Textarea(tb));
     }
 
+    /// The viewport offset, in visual rows and columns, of the textarea
+    /// just added. What this frame shows, input and scroll requests applied.
+    pub fn textarea_scroll_offset(&self) -> Point {
+        match &self.tree.last_node.borrow().content {
+            NodeContent::Textarea(tc) => tc.scroll_offset,
+            _ => {
+                crate::sanity_assert!(textarea_scroll_offset_outside_textarea, false);
+                Point::default()
+            }
+        }
+    }
+
     pub(super) fn textarea_internal(
         &mut self,
         classname: &'static str,

@@ -54,14 +54,21 @@ fn main() -> process::ExitCode {
 
     // --eat wins over --help so `edit --eat --help` prints eat's help.
     // Symlink (name == "eat") also takes priority.
-    if name == "eat" {
-        return edit::eat::main(false);
-    }
-    if env::args_os().skip(1).take_while(|a| a != "--").any(|a| a == "--eat") {
-        return edit::eat::main(true);
-    }
-
-    let launch = match cli::parse_args() {
+    let as_eat = if name == "eat" {
+        Some(false)
+    } else if env::args_os().skip(1).take_while(|a| a != "--").any(|a| a == "--eat") {
+        Some(true)
+    } else {
+        None
+    };
+    let parsed = match as_eat {
+        Some(via_eat_flag) => match edit::eat::main(via_eat_flag) {
+            edit::eat::Next::Exit(code) => return code,
+            edit::eat::Next::Edit { path, line } => cli::handoff(path, Point { x: 0, y: line }),
+        },
+        None => cli::parse_args(),
+    };
+    let launch = match parsed {
         cli::Parsed::Launch(launch) => launch,
         cli::Parsed::Exit(code) => return code,
     };

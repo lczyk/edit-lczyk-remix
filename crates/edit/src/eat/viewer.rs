@@ -27,6 +27,8 @@ pub(crate) enum ViewerKey {
     ToggleWrap,
     /// `r` -- load the source again.
     Reload,
+    /// Bare `e` -- open the file in the editor.
+    Edit,
     /// Signed line count: negative is up.
     ScrollLines(CoordType),
     /// Signed page count: negative is up. The view scales by its own
@@ -67,6 +69,8 @@ pub(crate) fn classify(k: InputKey) -> Option<ViewerKey> {
         Some(ViewerKey::ToggleWrap)
     } else if bare == vk::R {
         Some(ViewerKey::Reload)
+    } else if k == vk::E {
+        Some(ViewerKey::Edit)
     } else if bare == vk::UP || (bare == vk::K && !shifted) {
         Some(ViewerKey::ScrollLines(-1))
     } else if bare == vk::DOWN || (bare == vk::J && !shifted) {
@@ -180,6 +184,13 @@ mod tests {
         // The view multiplies by its own body height.
         assert_eq!(key(vk::PRIOR), Some(ViewerKey::ScrollPages(-1)));
         assert_eq!(key(vk::NEXT), Some(ViewerKey::ScrollPages(1)));
+    }
+
+    #[test]
+    fn only_bare_e_edits() {
+        assert_eq!(key(vk::E), Some(ViewerKey::Edit));
+        assert_eq!(key(vk::E.with_modifiers(kbmod::SHIFT)), None);
+        assert_eq!(key(vk::E.with_modifiers(kbmod::CTRL)), None);
     }
 
     #[test]

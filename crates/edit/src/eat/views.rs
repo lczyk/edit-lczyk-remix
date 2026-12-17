@@ -21,6 +21,7 @@ use lsh::runtime::Language;
 use crate::buffer::{RcTextBuffer, TextBuffer};
 use crate::eat::source::{Content, Load, Probe, Source};
 use crate::eat::viewer::{self, ViewerKey};
+use crate::helpers::CoordType;
 
 /// The header's one marker slot. `Modified` is the probe noticing a
 /// change behind the viewer; `Note` is what the last load had to say --
@@ -30,6 +31,17 @@ enum Marker {
     None,
     Modified,
     Note(String),
+}
+
+/// How the view ended.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Outcome {
+    Quit,
+    /// `e`: open the source in the editor, at the logical line on the top
+    /// row of the view.
+    Edit {
+        line: CoordType,
+    },
 }
 
 /// How often the loop wakes while a load is in flight, so its result
@@ -59,6 +71,8 @@ const RUN_GRACE: Duration = Duration::from_millis(40);
 /// and shows the result when it lands. One load at a time; a poll or `r`
 /// that finds one in flight does nothing.
 ///
+/// `editable` is whether `e` may hand the source to the editor.
+///
 /// Scope dropped (TODO(lczyk)):
 /// - `--color=never` override. edit's tui has no plain-mode toggle yet.
 pub(crate) fn run_snapshot(
@@ -68,10 +82,11 @@ pub(crate) fn run_snapshot(
     _use_color: bool,
     wrap: bool,
     watch: Option<Duration>,
-) -> io::Result<()> {
+    editable: bool,
+) -> io::Result<Outcome> {
     use std::ops::ControlFlow;
 
-    use crate::helpers::{CoordType, Point, Size};
+    use crate::helpers::{Point, Size};
     use crate::mount;
 
     let buf =
@@ -100,12 +115,16 @@ pub(crate) fn run_snapshot(
 
     let mut wrap = wrap;
     let mut last_poll = Instant::now();
-    let mut header = snapshot_header(&path_label, &marker, watch, source.is_running());
+    let mut header = snapshot_header(&path_label, &marker, watch, source.is_running(), editable);
     let poll_interval = watch.unwrap_or(Duration::from_secs(2));
     let tick_override =
         std::rc::Rc::new(std::cell::Cell::new(source.is_running().then_some(RUN_POLL)));
 
     let _session = viewer::ViewerSession::begin()?;
+    let mut outcome = Outcome::Quit;
+    // The textarea's top visual row as last painted: what the reader sees
+    // when they press a key.
+    let mut top_row: CoordType = 0;
 
     let opts = mount::MountOpts {
         tick_interval: Some(poll_interval),
@@ -121,11 +140,18 @@ pub(crate) fn run_snapshot(
         // it ignores keys and we translate them to scroll requests here.
         if let Some(k) = ctx.keyboard_input()
             && let Some(action) = viewer::classify(k)
+            && (editable || action != ViewerKey::Edit)
         {
             let body_h = (ctx.size().height - 1).max(1) as CoordType;
             ctx.set_input_consumed();
             match action {
                 ViewerKey::Quit => return ControlFlow::Break(()),
+                ViewerKey::Edit => {
+                    let mut b = buf.borrow_mut();
+                    b.cursor_move_to_visual(Point { x: 0, y: top_row });
+                    outcome = Outcome::Edit { line: b.cursor_logical_pos().y };
+                    return ControlFlow::Break(());
+                }
                 ViewerKey::Copy => buf.borrow_mut().copy(ctx.clipboard_mut()),
                 ViewerKey::SelectAll => buf.borrow_mut().select_all(),
                 ViewerKey::ToggleWrap => {
@@ -199,7 +225,7 @@ pub(crate) fn run_snapshot(
 
         if touched {
             tick_override.set(source.is_running().then_some(RUN_POLL));
-            header = snapshot_header(&path_label, &marker, watch, source.is_running());
+            header = snapshot_header(&path_label, &marker, watch, source.is_running(), editable);
             ctx.needs_rerender();
         }
 
@@ -210,11 +236,13 @@ pub(crate) fn run_snapshot(
         // terminal cursor. mouse-wheel scroll still works (handled
         // pre-focus-check in textarea_handle_input).
         ctx.textarea("snapshot-body", buf.clone());
+        top_row = ctx.textarea_scroll_offset().y;
         let body_h = (size.height - 1).max(1) as CoordType;
         ctx.attr_intrinsic_size(Size { width: 0, height: body_h });
 
         ControlFlow::Continue(())
-    })
+    })?;
+    Ok(outcome)
 }
 
 /// Start a load and give it `grace` to land. `Some` is a result to apply
@@ -303,6 +331,7 @@ fn snapshot_header(
     marker: &Marker,
     watch: Option<Duration>,
     running: bool,
+    editable: bool,
 ) -> String {
     let lead = match marker {
         Marker::Note(note) => format!("[{note}] "),
@@ -318,8 +347,9 @@ fn snapshot_header(
         Some(every) => format!("live {}ms, ", every.as_millis()),
         None => String::new(),
     };
+    let edit = if editable { "e edit, " } else { "" };
     format!(
-        "{lead}{path_label} @ {}  ({live}{status}; q exit, r reload, w wrap, arrows/g/G/PgUp/PgDn scroll)",
+        "{lead}{path_label} @ {}  ({live}{status}; q exit, {edit}r reload, w wrap, arrows/g/G/PgUp/PgDn scroll)",
         format_clock(),
     )
 }

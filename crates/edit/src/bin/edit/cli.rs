@@ -162,6 +162,20 @@ pub(crate) fn parse_args() -> Parsed {
     launch(&quirks, Launch { path, goto })
 }
 
+/// The editor as reached from eat's viewer: no command line of its own, so
+/// only `EDIT_QUIRKS` and the defaults apply. The path is the one eat had
+/// open, taken literally. Its name is not vetted: the check guards against
+/// a surprising name typed on a command line, and this file is already open.
+pub(crate) fn handoff(path: PathBuf, goto: Point) -> Parsed {
+    match env_quirks() {
+        Ok(mut quirks) => {
+            quirks.remove("safe-filenames");
+            launch(&quirks, Launch { path, goto: Some(goto) })
+        }
+        Err(exit) => exit,
+    }
+}
+
 fn warn_deprecated(spelling: &str, canonical: &'static str) {
     eprintln!("edit: warning: --quirks={spelling} is deprecated, use {canonical}");
 }
