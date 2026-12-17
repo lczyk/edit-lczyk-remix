@@ -136,6 +136,9 @@ fn install_panic_hook_with(cleanup: fn()) -> PanicHookGuard {
     PanicHookGuard(Some(prev))
 }
 
+/// The largest copy sent on to the host terminal.
+pub const HOST_COPY_MAX: usize = 64 * 1024 * 1024;
+
 /// Append any pending clipboard copy to `out` as an OSC 52 sequence, so
 /// the copy reaches the host terminal rather than staying inside this
 /// process.
@@ -144,6 +147,9 @@ fn install_panic_hook_with(cleanup: fn()) -> PanicHookGuard {
 /// the editor's loop and [`mount`]'s use this; it lives here because
 /// getting the reserve-then-encode wrong on a large copy is the kind of
 /// thing that should only be written once.
+///
+/// A copy past [`HOST_COPY_MAX`] stays inside: encoded, it would run the
+/// scratch arena out, and terminals cap OSC 52 far lower anyway.
 pub fn flush_clipboard_to_host<'a>(arena: &'a Arena, out: &mut BString<'a>, tui: &mut Tui) {
     let clipboard = tui.clipboard_mut();
     if !clipboard.wants_host_sync() {
@@ -151,7 +157,7 @@ pub fn flush_clipboard_to_host<'a>(arena: &'a Arena, out: &mut BString<'a>, tui:
     }
 
     let data = clipboard.read();
-    if !data.is_empty() {
+    if !data.is_empty() && data.len() <= HOST_COPY_MAX {
         // Reserve up front: BString doubles on growth, so a really large
         // copy would otherwise double `out` from e.g. 100MB to 200MB.
         out.reserve_exact(arena, base64::encode_len(data.len()) + 16);
@@ -398,6 +404,18 @@ mod tests {
         );
         assert!(flow.is_break());
         assert_eq!(written, "\x1b]52;c;aGk=\x1b\\");
+    }
+
+    #[test]
+    fn a_copy_too_large_for_the_host_stays_inside() {
+        let mut tui = Tui::new().unwrap();
+        tui.clipboard_mut().write(vec![b'x'; HOST_COPY_MAX + 1]);
+        let scratch = scratch_arena(None);
+        let mut out = BString::empty();
+        flush_clipboard_to_host(&scratch, &mut out, &mut tui);
+        assert!(out.is_empty());
+        assert!(!tui.clipboard_mut().wants_host_sync());
+        assert_eq!(tui.clipboard_mut().read().len(), HOST_COPY_MAX + 1);
     }
 
     #[test]
