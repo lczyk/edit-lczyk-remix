@@ -1082,15 +1082,21 @@ impl TextBuffer {
                 self.stats.visual_lines = self.stats.logical_lines;
             }
 
-            // Recalculate the cursor position.
-            let cursor = self.cursor_move_to_logical_internal(
-                if self.word_wrap_column > 0 {
-                    Default::default()
-                } else {
-                    self.goto_line_start(self.cursor, self.cursor.logical_pos.y)
-                },
-                self.cursor.logical_pos,
-            );
+            // Recalculate the cursor position. Unwrapped, the seed is the
+            // line start, placed afresh: the cursor's own visual position is
+            // from the old layout, and `goto_line_start` hands it back as is
+            // when the cursor already sits at the start.
+            let seed = if self.word_wrap_column > 0 {
+                Cursor::default()
+            } else {
+                let mut start = self.goto_line_start(self.cursor, self.cursor.logical_pos.y);
+                start.logical_pos.x = 0;
+                start.visual_pos = Point { x: 0, y: start.logical_pos.y };
+                start.column = 0;
+                start.wrap_opp = false;
+                start
+            };
+            let cursor = self.cursor_move_to_logical_internal(seed, self.cursor.logical_pos);
             self.set_cursor_internal(cursor);
         }
     }
@@ -2826,9 +2832,9 @@ mod tests {
             assert_eq!(tb.cursor_visual_pos().y, 4);
             tb.set_word_wrap(false);
             tb.set_width(40);
+            assert_eq!(tb.cursor_visual_pos(), Point { x: 0, y: 2 });
         });
-        // The hole: the check sees the stale row the reflow carried over.
-        assert!(capture::fired(&msgs, "unwrapped_rows_are_lines"), "{msgs:?}");
+        assert!(msgs.is_empty(), "{msgs:?}");
     }
 
     /// Loads `text` through the real file path, byte for byte.
