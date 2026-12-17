@@ -189,7 +189,16 @@ impl TextBuffer {
         loop {
             let gap = self.buffer.reserve_gap(self.text_length(), chunk_size, 0);
             if gap.is_empty() {
-                break;
+                // The buffer cannot grow. That is only the end if the input
+                // is too; otherwise the document would be cut short.
+                let mut probe = [0u8; 1];
+                if reader.read(&mut probe)? == 0 {
+                    break;
+                }
+                return Err(io::Error::new(
+                    io::ErrorKind::OutOfMemory,
+                    "the file does not fit in memory",
+                ));
             }
 
             let read = reader.read(gap)?;
@@ -239,6 +248,20 @@ mod tests {
             self.0 = &self.0[n..];
             Ok(n)
         }
+    }
+
+    #[test]
+    fn input_past_the_buffer_capacity_is_an_error_not_a_truncation() {
+        // The small buffer holds 128 KiB.
+        let text = vec![b'x'; 200 * KIBI];
+        for hint in [None, Some(text.len())] {
+            let mut tb = TextBuffer::new(true).unwrap();
+            assert!(tb.read_from(&mut &text[..], hint).is_err(), "hint {hint:?}");
+            assert_eq!(tb.text_length(), 0);
+        }
+        let mut tb = TextBuffer::new(true).unwrap();
+        tb.read_from(&mut &text[..100 * KIBI], Some(100 * KIBI)).unwrap();
+        assert_eq!(tb.text_length(), 100 * KIBI);
     }
 
     #[test]
