@@ -12,7 +12,6 @@ use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
 use edit::helpers::{CoordType, Point};
-use edit::sys;
 
 #[cfg(debug_assertions)]
 use crate::devlog;
@@ -59,7 +58,7 @@ fn usage_error(msg: impl std::fmt::Display) -> Parsed {
 pub(crate) fn parse_args() -> Parsed {
     // --help anywhere before `--` wins over everything else on the line.
     if env::args_os().skip(1).take_while(|a| a != "--").any(|a| a == "-h" || a == "--help") {
-        print_help();
+        print!("{}", help_text());
         return Parsed::Exit(ExitCode::SUCCESS);
     }
 
@@ -147,7 +146,7 @@ pub(crate) fn parse_args() -> Parsed {
     }
 
     let Some(raw) = path else {
-        print_help();
+        eprint!("{}", help_text());
         return Parsed::Exit(ExitCode::from(USAGE_ERROR));
     };
 
@@ -359,8 +358,8 @@ fn check_quirks_table() -> bool {
     true
 }
 
-pub(crate) fn print_help() {
-    sys::write_stdout(concat!(
+fn help_text() -> String {
+    let help = String::from(concat!(
         "Usage: edit [OPTIONS] [--] FILE[:LINE[:COLUMN]]\n",
         "Options:\n",
         "    --eat            Act as eat: read stdin if piped, or files from\n",
@@ -408,15 +407,17 @@ pub(crate) fn print_help() {
         "                   Use --quirks=-NAME to negate an entry from EDIT_QUIRKS.\n",
     ));
     #[cfg(debug_assertions)]
-    sys::write_stdout(concat!(
-        "\nDebug-build options:\n",
-        "    --logfile=PATH          Log inputs + buffer state as JSONL\n",
-        "    --force-reset-config    Wipe config dir and rewrite defaults, then continue\n",
-    ));
+    let help = help
+        + concat!(
+            "\nDebug-build options:\n",
+            "    --logfile=PATH          Log inputs + buffer state as JSONL\n",
+            "    --force-reset-config    Wipe config dir and rewrite defaults, then continue\n",
+        );
+    help
 }
 
-pub(crate) fn print_version() {
-    sys::write_stdout(&format!("edit {}\n", version::version!()));
+fn print_version() {
+    println!("edit {}", version::version!());
 }
 
 #[cfg(test)]

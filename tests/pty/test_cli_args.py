@@ -87,3 +87,12 @@ def a_dangling_symlink_named_like_a_goto_is_not_a_goto():
         rc, _out, err = _run_cli(["--quirks=-safe-filenames", "notes:2"], cwd=tmp)
         expect(rc != 0, f"expected a refusal, got exit {rc}")
         expect(b"refusing to create" in err, f"expected a create refusal, got: {err!r}")
+
+
+@test
+def no_file_prints_help_on_stderr():
+    rc, out, err = _run_cli([])
+    expect(rc == 2, f"expected exit code 2, got {rc}")
+    expect(b"Usage: edit" in err and out == b"", f"help not on stderr: out={out!r}")
+    rc, out, _err = _run_cli(["--help"])
+    expect(rc == 0 and b"Usage: edit" in out, "--help must print to stdout and succeed")
