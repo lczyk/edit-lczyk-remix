@@ -153,7 +153,13 @@ pub(crate) fn run_snapshot(
                 ViewerKey::SelectAll => buf.borrow_mut().select_all(),
                 ViewerKey::ToggleWrap => {
                     wrap = !wrap;
-                    buf.borrow_mut().set_word_wrap(wrap);
+                    // The toggle asks to show the cursor, which here is not
+                    // the reader's place: keep the top line on top instead.
+                    let mut b = buf.borrow_mut();
+                    let (top, _) = b.resolve_visual_pos(Point { x: 0, y: top_row });
+                    b.set_word_wrap(wrap);
+                    b.cursor_move_to_logical(Point { x: 0, y: top.y });
+                    b.request_scroll_cursor_to_top();
                     ctx.needs_rerender();
                 }
                 // A load already in flight is the reload; nothing more.

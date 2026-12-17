@@ -7,6 +7,7 @@ in one go and stops at its end.
 """
 
 import os
+import re
 import tempfile
 
 from framework import (
@@ -185,3 +186,16 @@ def a_scroll_right_read_with_a_scroll_down_sees_the_new_rows():
                 screen = ed.screen()
                 expect(b"<002>" in screen and b"wide<000>" not in screen,
                        f"the scroll right after {down!r} was lost")
+
+
+@test
+def toggling_wrap_keeps_the_top_line():
+    with tempfile.TemporaryDirectory() as d:
+        path = os.path.join(d, "rows.txt")
+        _write(path, ["row %03d" % i for i in range(1, 101)])
+        with Edit(["--eat", "--color", "never", "--wrap", "never", path], cols=40, rows=10) as ed:
+            for _ in range(30):
+                ed.send(b"j", settle=0.02)
+            ed.send(b"w")
+            rows = re.findall(rb"row (\d{3})", ed.screen())
+            expect(rows[:1] == [b"031"], f"w moved the view: {rows[:2]!r}")
