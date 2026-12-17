@@ -223,38 +223,66 @@ where
             inp.to_string()
         };
 
-        let vt_iter = vt_parser.parse(&inp);
-        let mut iter = PerChar { inner: input_parser.parse(vt_iter), rest: "" };
-        let mut absorbed = false;
-        let mut drew = false;
-        while {
-            let event = iter.next();
-            let more = event.is_some();
-            if event.as_ref().is_some_and(|e| tui.absorb_idle_motion(e)) {
-                absorbed = true;
-            } else if more || drew || !absorbed {
-                drew = true;
-                let flow = {
-                    let mut ctx = tui.create_context(event);
-                    draw(&mut ctx)
-                };
-                if flow.is_break() {
-                    flush_on_exit(&mut tui);
-                    return Ok(());
-                }
-                // Each event is presented before the next one runs, exactly as
-                // if it had been read on its own: some of what a press consults,
-                // like the horizontal scroll bound, only settles in a render.
-                if present(&mut tui, &mut draw).is_break() {
-                    flush_on_exit(&mut tui);
-                    return Ok(());
-                }
-            }
-            more
-        } {}
+        let events = PerChar { inner: input_parser.parse(vt_parser.parse(&inp)), rest: "" };
+        if run_chunk(&mut tui, &mut draw, events).is_break() {
+            flush_on_exit(&mut tui);
+            return Ok(());
+        }
     }
 
     Ok(())
+}
+
+/// Draw a frame per event in one read, presenting them as they go.
+fn run_chunk<'i, F>(
+    tui: &mut Tui,
+    draw: &mut F,
+    events: impl Iterator<Item = input::Input<'i>>,
+) -> ControlFlow<()>
+where
+    F: FnMut(&mut Context) -> ControlFlow<()>,
+{
+    let mut drew = false;
+    let mut absorbed = false;
+    let mut unpresented = false;
+    for event in events {
+        if tui.absorb_idle_motion(&event) {
+            absorbed = true;
+            continue;
+        }
+        // Anything but the mouse is presented on its own, as if read alone:
+        // some of what a press consults, like the horizontal scroll bound,
+        // only settles in a render. A run of mouse events shares a frame,
+        // since a flick is dozens of wheel steps and each would repaint.
+        let alone = !matches!(event, input::Input::Mouse(_));
+        if alone && unpresented {
+            present(tui, draw)?;
+        }
+        draw_one(tui, draw, Some(event))?;
+        drew = true;
+        unpresented = !alone;
+        if alone {
+            present(tui, draw)?;
+        }
+    }
+    // A read with no events (a tick) still gets a frame. One of nothing but
+    // idle mouse motion needs none.
+    if !drew && !absorbed {
+        draw_one(tui, draw, None)?;
+        unpresented = true;
+    }
+    if unpresented {
+        present(tui, draw)?;
+    }
+    ControlFlow::Continue(())
+}
+
+fn draw_one<F>(tui: &mut Tui, draw: &mut F, event: Option<input::Input>) -> ControlFlow<()>
+where
+    F: FnMut(&mut Context) -> ControlFlow<()>,
+{
+    let mut ctx = tui.create_context(event);
+    draw(&mut ctx)
 }
 
 /// Settle the layout, then render and write the frame.
@@ -263,10 +291,7 @@ where
     F: FnMut(&mut Context) -> ControlFlow<()>,
 {
     while tui.needs_settling() {
-        let mut ctx = tui.create_context(None);
-        if draw(&mut ctx).is_break() {
-            return ControlFlow::Break(());
-        }
+        draw_one(tui, draw, None)?;
     }
     let scratch = scratch_arena(None);
     let mut out = tui.render(&scratch);
