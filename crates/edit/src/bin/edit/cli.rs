@@ -220,8 +220,8 @@ fn launch(quirks: &HashSet<&'static str>, launch: Launch) -> Parsed {
     // Refuse weird filenames (see [`is_safe_filename`]). Catches creation of
     // new files with surprising names and rare-but-real existing files with
     // weird names (e.g. left behind by a buggy tool).
-    let name = path.file_name().and_then(|s| s.to_str()).unwrap_or("");
-    if quirks.contains("safe-filenames") && !is_safe_filename(name) {
+    let name = path.file_name().map(|s| s.to_string_lossy()).unwrap_or_default();
+    if quirks.contains("safe-filenames") && !is_safe_filename(&name) {
         eprintln!("edit: refusing filename {name:?}\npass `--quirks=-safe-filenames` to allow");
         return Parsed::Exit(ExitCode::FAILURE);
     }

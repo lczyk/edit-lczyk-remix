@@ -338,7 +338,14 @@ pub(crate) fn prog_name() -> String {
 
 pub(crate) fn parse_cli(via_eat_flag: bool) -> Cli {
     use argh::FromArgs;
-    let argv: Vec<String> = std::env::args().collect();
+    // argh parses `&str`, so a name that is not utf-8 can't reach eat at all.
+    let argv: Vec<String> = match std::env::args_os().map(|a| a.into_string()).collect() {
+        Ok(argv) => argv,
+        Err(bad) => {
+            eprintln!("{}: argument is not valid utf-8: {}", prog_name(), bad.to_string_lossy());
+            std::process::exit(2);
+        }
+    };
     if argv.is_empty() {
         eprintln!("{}: empty argv", prog_name());
         std::process::exit(1);

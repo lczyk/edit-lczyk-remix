@@ -96,3 +96,14 @@ def no_file_prints_help_on_stderr():
     expect(b"Usage: edit" in err and out == b"", f"help not on stderr: out={out!r}")
     rc, out, _err = _run_cli(["--help"])
     expect(rc == 0 and b"Usage: edit" in out, "--help must print to stdout and succeed")
+
+
+@test
+def a_name_that_is_not_utf8_is_refused_cleanly():
+    bad = b"x\xffy"
+    proc = subprocess.run([EDIT_BIN, "--eat", bad], capture_output=True, timeout=5)
+    expect(proc.returncode == 2, f"eat: expected exit code 2, got {proc.returncode}")
+    expect(b"not valid utf-8" in proc.stderr and b"panicked" not in proc.stderr,
+           f"eat: {proc.stderr!r}")
+    proc = subprocess.run([EDIT_BIN, bad], capture_output=True, timeout=5)
+    expect(b'refusing filename ""' not in proc.stderr, f"edit: {proc.stderr!r}")
