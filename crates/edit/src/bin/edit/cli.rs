@@ -7,12 +7,13 @@
 
 use std::collections::HashSet;
 use std::env;
-#[cfg(debug_assertions)]
-use std::path::Path;
+use std::ffi::OsStr;
+use std::path::{Path, PathBuf};
+use std::process::ExitCode;
 
+use edit::helpers::{CoordType, Point};
 use edit::sys;
 
-use crate::apperr;
 #[cfg(debug_assertions)]
 use crate::devlog;
 use crate::document;
@@ -34,37 +35,40 @@ const KNOWN_QUIRKS: &[polyflag::KnownToken] = &[
     polyflag::token!("create"; "allow-create", "allowcreate"),
 ];
 
-pub(crate) fn parse_args() -> apperr::Result<Option<std::path::PathBuf>> {
-    let mut path: Option<std::path::PathBuf> = None;
-    let mut accept_flags = true;
-    let mut quirks: HashSet<&'static str> = polyflag::defaults(KNOWN_QUIRKS);
-    let mut seen_quirks_flag = false;
+/// What to open: a file, and optionally where to put the cursor.
+pub(crate) struct Launch {
+    pub path: PathBuf,
+    pub goto: Option<Point>,
+}
 
-    // EDIT_QUIRKS layers in before any cli flag, so a `--quirks=-name`
-    // override can negate an env-provided default. The env var name is
-    // derived by polyflag from the prefix and flag, so cli surface and
-    // env surface stay in lock-step.
-    debug_assert!(check_quirks_table(), "KNOWN_QUIRKS has duplicate or empty spelling");
-    let warn_deprecated = |spelling: &str, canonical: &'static str| {
-        sys::write_stdout(&format!(
-            "edit: warning: --quirks={spelling} is deprecated, use {canonical}\n"
-        ));
-    };
-    if let Err(e) = polyflag::apply_env_for_flag_with_callback(
-        "edit",
-        "quirks",
-        KNOWN_QUIRKS,
-        &mut quirks,
-        warn_deprecated,
-    ) {
-        sys::write_stdout(&format!(
-            "edit: {} contains unknown quirk {:?}\nknown quirks: {}\n",
-            polyflag::env_var_name("edit", "quirks"),
-            e.0,
-            known_quirks_for_help(),
-        ));
-        return Ok(None);
+/// The outcome of the command line: open something, or stop here with an
+/// exit code (help, version, a usage error).
+pub(crate) enum Parsed {
+    Launch(Launch),
+    Exit(ExitCode),
+}
+
+const USAGE_ERROR: u8 = 2;
+
+fn usage_error(msg: impl std::fmt::Display) -> Parsed {
+    eprintln!("edit: {msg}");
+    Parsed::Exit(ExitCode::from(USAGE_ERROR))
+}
+
+pub(crate) fn parse_args() -> Parsed {
+    // --help anywhere before `--` wins over everything else on the line.
+    if env::args_os().skip(1).take_while(|a| a != "--").any(|a| a == "-h" || a == "--help") {
+        print_help();
+        return Parsed::Exit(ExitCode::SUCCESS);
     }
+
+    let mut path: Option<PathBuf> = None;
+    let mut accept_flags = true;
+    let mut quirks = match env_quirks() {
+        Ok(q) => q,
+        Err(exit) => return exit,
+    };
+    let mut seen_quirks_flag = false;
 
     for arg in env::args_os().skip(1) {
         if accept_flags {
@@ -72,65 +76,54 @@ pub(crate) fn parse_args() -> apperr::Result<Option<std::path::PathBuf>> {
                 accept_flags = false;
                 continue;
             }
-            if arg == "-h" || arg == "--help" {
-                print_help();
-                return Ok(None);
-            }
             if arg == "-v" || arg == "--version" {
                 print_version();
-                return Ok(None);
+                return Parsed::Exit(ExitCode::SUCCESS);
             }
             if arg == "-L" || arg == "--list-languages" {
-                edit::langlist::list_languages(edit::langlist::ListFormat::Pretty);
-                return Ok(None);
+                return Parsed::Exit(edit::langlist::list_languages(
+                    edit::langlist::ListFormat::Pretty,
+                ));
             }
             if let Some(value) = arg
                 .to_str()
                 .and_then(|s| s.strip_prefix("--list-languages=").or_else(|| s.strip_prefix("-L=")))
             {
-                match edit::langlist::ListFormat::parse(value) {
-                    Ok(fmt) => {
-                        edit::langlist::list_languages(fmt);
-                        return Ok(None);
-                    }
-                    Err(e) => {
-                        sys::write_stdout(&format!("edit: {e}\n"));
-                        return Ok(None);
-                    }
-                }
+                return match edit::langlist::ListFormat::parse(value) {
+                    Ok(fmt) => Parsed::Exit(edit::langlist::list_languages(fmt)),
+                    Err(e) => usage_error(e),
+                };
             }
             if let Some(list) = arg.to_str().and_then(|s| s.strip_prefix("--quirks=")) {
                 if seen_quirks_flag {
-                    sys::write_stdout("edit: --quirks may only be passed once\n");
-                    return Ok(None);
+                    return usage_error("--quirks may only be passed once");
                 }
                 seen_quirks_flag = true;
                 if let Err(e) =
                     polyflag::apply_with_callback(list, KNOWN_QUIRKS, &mut quirks, warn_deprecated)
                 {
-                    sys::write_stdout(&format!(
-                        "edit: unknown quirk {:?}\nknown quirks: {}\n",
+                    return usage_error(format_args!(
+                        "unknown quirk {:?}\nknown quirks: {}",
                         e.0,
                         known_quirks_for_help(),
                     ));
-                    return Ok(None);
                 }
                 continue;
             }
             #[cfg(debug_assertions)]
             if let Some(p) = arg.to_str().and_then(|s| s.strip_prefix("--logfile=")) {
                 if let Err(e) = devlog::open(Path::new(p)) {
-                    sys::write_stdout(&format!("failed to open logfile: {e}\n"));
+                    eprintln!("edit: failed to open logfile: {e}");
                 }
                 continue;
             }
             #[cfg(debug_assertions)]
             if arg == "--force-reset-config" {
                 if let Err(e) = keybindings::force_reset() {
-                    sys::write_stdout(&format!("failed to reset config: {e:?}\n"));
-                    return Ok(None);
+                    eprintln!("edit: failed to reset config: {e:?}");
+                    return Parsed::Exit(ExitCode::FAILURE);
                 }
-                sys::write_stdout("config reset\n");
+                eprintln!("edit: config reset");
                 continue;
             }
 
@@ -139,66 +132,143 @@ pub(crate) fn parse_args() -> apperr::Result<Option<std::path::PathBuf>> {
             // path. Use `--` to open files whose names start with `-`.
             if arg.to_str().is_some_and(|s| s.starts_with('-') && s != "-") {
                 let arg = arg.to_string_lossy();
-                sys::write_stdout(&format!(
-                    "edit: unknown option {arg:?}\n\
-                     try 'edit --help', or 'edit -- {arg}' to open a file with that name\n"
+                return usage_error(format_args!(
+                    "unknown option {arg:?}\n\
+                     try 'edit --help', or 'edit -- {arg}' to open a file with that name"
                 ));
-                return Ok(None);
             }
         }
 
         if path.is_some() {
-            sys::write_stdout("edit: only one file argument is supported\n");
-            return Ok(None);
+            return usage_error("only one file argument is supported");
         }
-        path = Some(std::path::PathBuf::from(&arg));
+        path = Some(PathBuf::from(&arg));
     }
 
-    // Apply quirks that affect global rendering state. NO_COLOR env var
-    // (per https://no-color.org) is honoured the same way as
-    // `--quirks=-color` -- either turns colour off across the editor.
+    let Some(raw) = path else {
+        print_help();
+        return Parsed::Exit(ExitCode::from(USAGE_ERROR));
+    };
+
+    // A path that exists is taken as it stands: a file named `x:5` is not
+    // `x` at line 5.
+    let (path, goto) = if raw.exists() {
+        (raw, None)
+    } else {
+        let (p, goto) = parse_filename_goto(&raw);
+        (p.to_path_buf(), goto)
+    };
+    launch(&quirks, Launch { path, goto })
+}
+
+fn warn_deprecated(spelling: &str, canonical: &'static str) {
+    eprintln!("edit: warning: --quirks={spelling} is deprecated, use {canonical}");
+}
+
+/// The defaults with `EDIT_QUIRKS` layered on, before any cli flag, so a
+/// `--quirks=-name` override can negate an env-provided default.
+fn env_quirks() -> Result<HashSet<&'static str>, Parsed> {
+    debug_assert!(check_quirks_table(), "KNOWN_QUIRKS has duplicate or empty spelling");
+    let mut quirks = polyflag::defaults(KNOWN_QUIRKS);
+    if let Err(e) = polyflag::apply_env_for_flag_with_callback(
+        "edit",
+        "quirks",
+        KNOWN_QUIRKS,
+        &mut quirks,
+        warn_deprecated,
+    ) {
+        return Err(usage_error(format_args!(
+            "{} contains unknown quirk {:?}\nknown quirks: {}",
+            polyflag::env_var_name("edit", "quirks"),
+            e.0,
+            known_quirks_for_help(),
+        )));
+    }
+    Ok(quirks)
+}
+
+/// Apply `quirks` to the global rendering state and vet the path against
+/// them. NO_COLOR (per https://no-color.org) is honoured the same way as
+/// `--quirks=-color`.
+fn launch(quirks: &HashSet<&'static str>, launch: Launch) -> Parsed {
     edit::glyphs::set_ascii_only(!quirks.contains("unicode"));
     edit::glyphs::set_no_color(!quirks.contains("color") || edit::glyphs::env_disables_color());
     edit::glyphs::set_no_animations(!quirks.contains("animations"));
     document::set_allow_create(quirks.contains("create"));
 
-    match path {
-        Some(p) => {
-            // Refuse weird filenames (see [`is_safe_filename`]). Catches
-            // creation of new files with surprising names and rare-but-real
-            // existing files with weird names (e.g. left behind by a buggy
-            // tool). Disable with `--quirks=-safe-filenames`.
-            let (file_path, _) = document::parse_filename_goto(&p);
-            // The raw path first: a directory named `x:5` is not `x` at line 5.
-            if let Some(dir) = [p.as_path(), file_path].into_iter().find(|p| p.is_dir()) {
-                let msg = format!("edit: {}: Is a directory", dir.display());
-                return Err(std::io::Error::new(std::io::ErrorKind::IsADirectory, msg).into());
-            }
-            let name = file_path.file_name().and_then(|s| s.to_str()).unwrap_or("");
-            if quirks.contains("safe-filenames") && !is_safe_filename(name) {
-                sys::write_stdout(&format!(
-                    "edit: refusing filename {name:?}\n\
-                     pass `--quirks=-safe-filenames` to allow\n"
-                ));
-                return Ok(None);
-            }
-            // Refuse to create new files unless `--quirks=create`.
-            // edit never creates directories regardless of this quirk.
-            if !quirks.contains("create") && !file_path.exists() {
-                let display = file_path.display();
-                sys::write_stdout(&format!(
-                    "edit: refusing to create new file: {display}\n\
-                     pass `--quirks=create` to allow\n"
-                ));
-                return Ok(None);
-            }
-            Ok(Some(p))
-        }
-        None => {
-            print_help();
-            Ok(None)
-        }
+    let path = &launch.path;
+    if path.is_dir() {
+        eprintln!("edit: {}: Is a directory", path.display());
+        return Parsed::Exit(ExitCode::FAILURE);
     }
+    // Refuse weird filenames (see [`is_safe_filename`]). Catches creation of
+    // new files with surprising names and rare-but-real existing files with
+    // weird names (e.g. left behind by a buggy tool).
+    let name = path.file_name().and_then(|s| s.to_str()).unwrap_or("");
+    if quirks.contains("safe-filenames") && !is_safe_filename(name) {
+        eprintln!("edit: refusing filename {name:?}\npass `--quirks=-safe-filenames` to allow");
+        return Parsed::Exit(ExitCode::FAILURE);
+    }
+    // edit never creates directories regardless of this quirk.
+    if !quirks.contains("create") && !path.exists() {
+        eprintln!(
+            "edit: refusing to create new file: {}\npass `--quirks=create` to allow",
+            path.display()
+        );
+        return Parsed::Exit(ExitCode::FAILURE);
+    }
+    Parsed::Launch(launch)
+}
+
+/// Parse a filename like `foo.txt:123:45` into `(foo.txt, Some(Point { y: 122, x: 44 }))`.
+fn parse_filename_goto(path: &Path) -> (&Path, Option<Point>) {
+    fn parse(s: &[u8]) -> Option<CoordType> {
+        if s.is_empty() {
+            return None;
+        }
+
+        let mut num: CoordType = 0;
+        for &b in s {
+            if !b.is_ascii_digit() {
+                return None;
+            }
+            let digit = (b - b'0') as CoordType;
+            num = num.checked_mul(10)?.checked_add(digit)?;
+        }
+        Some(num)
+    }
+
+    fn find_colon_rev(bytes: &[u8], offset: usize) -> Option<usize> {
+        (0..offset.min(bytes.len())).rev().find(|&i| bytes[i] == b':')
+    }
+
+    let bytes = path.as_os_str().as_encoded_bytes();
+    let colend = match find_colon_rev(bytes, bytes.len()) {
+        Some(colend) if colend > 0 => colend,
+        _ => return (path, None),
+    };
+
+    let last = match parse(&bytes[colend + 1..]) {
+        Some(last) => last,
+        None => return (path, None),
+    };
+    let last = (last - 1).max(0);
+    let mut len = colend;
+    let mut goto = Point { x: 0, y: last };
+
+    if let Some(colbeg) = find_colon_rev(bytes, colend)
+        && colbeg != 0
+        && let Some(first) = parse(&bytes[colbeg + 1..colend])
+    {
+        let first = (first - 1).max(0);
+        len = colbeg;
+        goto = Point { x: last, y: first };
+    }
+
+    let path = &bytes[..len];
+    let path = unsafe { OsStr::from_encoded_bytes_unchecked(path) };
+    let path = Path::new(path);
+    (path, Some(goto))
 }
 
 /// Safe-filename gate. A filename must:
@@ -334,7 +404,34 @@ pub(crate) fn print_version() {
 
 #[cfg(test)]
 mod tests {
-    use super::is_safe_filename;
+    use super::*;
+
+    #[test]
+    fn test_parse_last_numbers() {
+        fn parse(s: &str) -> (&str, Option<Point>) {
+            let (p, g) = parse_filename_goto(Path::new(s));
+            (p.to_str().unwrap(), g)
+        }
+
+        assert_eq!(parse("123"), ("123", None));
+        assert_eq!(parse("abc"), ("abc", None));
+        assert_eq!(parse(":123"), (":123", None));
+        assert_eq!(parse("abc:123"), ("abc", Some(Point { x: 0, y: 122 })));
+        assert_eq!(parse("45:123"), ("45", Some(Point { x: 0, y: 122 })));
+        assert_eq!(parse(":45:123"), (":45", Some(Point { x: 0, y: 122 })));
+        assert_eq!(parse("abc:45:123"), ("abc", Some(Point { x: 122, y: 44 })));
+        assert_eq!(parse("abc:def:123"), ("abc:def", Some(Point { x: 0, y: 122 })));
+        assert_eq!(parse("1:2:3"), ("1", Some(Point { x: 2, y: 1 })));
+        assert_eq!(parse("::3"), (":", Some(Point { x: 0, y: 2 })));
+        assert_eq!(parse("1::3"), ("1:", Some(Point { x: 0, y: 2 })));
+        assert_eq!(parse(""), ("", None));
+        assert_eq!(parse(":"), (":", None));
+        assert_eq!(parse("::"), ("::", None));
+        assert_eq!(parse("a:1"), ("a", Some(Point { x: 0, y: 0 })));
+        assert_eq!(parse("1:a"), ("1:a", None));
+        assert_eq!(parse("file.txt:10"), ("file.txt", Some(Point { x: 0, y: 9 })));
+        assert_eq!(parse("file.txt:10:5"), ("file.txt", Some(Point { x: 4, y: 9 })));
+    }
 
     #[test]
     fn safe_filenames_accepted() {

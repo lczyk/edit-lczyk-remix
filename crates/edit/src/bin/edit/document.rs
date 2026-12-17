@@ -1,4 +1,3 @@
-use std::ffi::OsStr;
 use std::fs::{File, OpenOptions};
 use std::io;
 use std::path::{Path, PathBuf};
@@ -20,7 +19,7 @@ pub fn allow_create() -> bool {
 
 use edit::buffer::{RcTextBuffer, TextBuffer};
 use edit::framebuffer::IndexedColor;
-use edit::helpers::{CoordType, Point};
+use edit::helpers::Point;
 use edit::lsh::{Language, PLAIN, resolve};
 use edit::{path, sys, watch};
 
@@ -108,10 +107,9 @@ impl Debounced {
 }
 
 impl Document {
-    /// Opens the file at `path` into a new document. `path` may carry a
-    /// `:line[:column]` suffix (parsed with [`parse_filename_goto`]).
-    pub fn open(path: &Path) -> apperr::Result<Self> {
-        let (path, goto) = parse_filename_goto(path);
+    /// Opens the file at `path` into a new document, with the cursor at
+    /// `goto`.
+    pub fn open(path: &Path, goto: Option<Point>) -> apperr::Result<Self> {
         let path = path::normalize(path);
 
         let mut file = match File::open(&path) {
@@ -128,9 +126,7 @@ impl Document {
         if let Some(file) = &mut file {
             let mut tb = buffer.borrow_mut();
             tb.read_file(file)?;
-            if let Some(goto) = goto
-                && goto != Default::default()
-            {
+            if let Some(goto) = goto {
                 tb.cursor_move_to_logical(goto);
             }
             tb.set_read_only(read_only);
@@ -398,87 +394,9 @@ pub fn fallback_line_comment(path: &Path) -> Option<&'static str> {
     })
 }
 
-/// Parse a filename like `foo.txt:123:45` into `(foo.txt, Some(Point { y: 122, x: 44 }))`.
-pub fn parse_filename_goto(path: &Path) -> (&Path, Option<Point>) {
-    fn parse(s: &[u8]) -> Option<CoordType> {
-        if s.is_empty() {
-            return None;
-        }
-
-        let mut num: CoordType = 0;
-        for &b in s {
-            if !b.is_ascii_digit() {
-                return None;
-            }
-            let digit = (b - b'0') as CoordType;
-            num = num.checked_mul(10)?.checked_add(digit)?;
-        }
-        Some(num)
-    }
-
-    fn find_colon_rev(bytes: &[u8], offset: usize) -> Option<usize> {
-        (0..offset.min(bytes.len())).rev().find(|&i| bytes[i] == b':')
-    }
-
-    let bytes = path.as_os_str().as_encoded_bytes();
-    let colend = match find_colon_rev(bytes, bytes.len()) {
-        Some(colend) if colend > 0 => colend,
-        _ => return (path, None),
-    };
-
-    let last = match parse(&bytes[colend + 1..]) {
-        Some(last) => last,
-        None => return (path, None),
-    };
-    let last = (last - 1).max(0);
-    let mut len = colend;
-    let mut goto = Point { x: 0, y: last };
-
-    if let Some(colbeg) = find_colon_rev(bytes, colend)
-        && colbeg != 0
-        && let Some(first) = parse(&bytes[colbeg + 1..colend])
-    {
-        let first = (first - 1).max(0);
-        len = colbeg;
-        goto = Point { x: last, y: first };
-    }
-
-    let path = &bytes[..len];
-    let path = unsafe { OsStr::from_encoded_bytes_unchecked(path) };
-    let path = Path::new(path);
-    (path, Some(goto))
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn test_parse_last_numbers() {
-        fn parse(s: &str) -> (&str, Option<Point>) {
-            let (p, g) = parse_filename_goto(Path::new(s));
-            (p.to_str().unwrap(), g)
-        }
-
-        assert_eq!(parse("123"), ("123", None));
-        assert_eq!(parse("abc"), ("abc", None));
-        assert_eq!(parse(":123"), (":123", None));
-        assert_eq!(parse("abc:123"), ("abc", Some(Point { x: 0, y: 122 })));
-        assert_eq!(parse("45:123"), ("45", Some(Point { x: 0, y: 122 })));
-        assert_eq!(parse(":45:123"), (":45", Some(Point { x: 0, y: 122 })));
-        assert_eq!(parse("abc:45:123"), ("abc", Some(Point { x: 122, y: 44 })));
-        assert_eq!(parse("abc:def:123"), ("abc:def", Some(Point { x: 0, y: 122 })));
-        assert_eq!(parse("1:2:3"), ("1", Some(Point { x: 2, y: 1 })));
-        assert_eq!(parse("::3"), (":", Some(Point { x: 0, y: 2 })));
-        assert_eq!(parse("1::3"), ("1:", Some(Point { x: 0, y: 2 })));
-        assert_eq!(parse(""), ("", None));
-        assert_eq!(parse(":"), (":", None));
-        assert_eq!(parse("::"), ("::", None));
-        assert_eq!(parse("a:1"), ("a", Some(Point { x: 0, y: 0 })));
-        assert_eq!(parse("1:a"), ("1:a", None));
-        assert_eq!(parse("file.txt:10"), ("file.txt", Some(Point { x: 0, y: 9 })));
-        assert_eq!(parse("file.txt:10:5"), ("file.txt", Some(Point { x: 4, y: 9 })));
-    }
 
     // --- debounce ---
 

@@ -40,6 +40,11 @@ const SCRATCH_ARENA_CAPACITY: usize = 512 * MEBI;
 // std::io::{stdin, stdout, stderr} machinery, and probably some more, which amounts to about 20KB.
 // It can technically be avoided nowadays with `#![no_main]`. Maybe a fun project for later? :)
 fn main() -> process::ExitCode {
+    if let Err(err) = arena::init(SCRATCH_ARENA_CAPACITY) {
+        eprintln!("edit: {err}");
+        return process::ExitCode::FAILURE;
+    }
+
     let argv0 = env::args_os().next();
     let name = argv0
         .as_deref()
@@ -56,11 +61,10 @@ fn main() -> process::ExitCode {
         return edit::eat::main(true);
     }
 
-    // --help/-h anywhere before `--` prints edit's help.
-    if env::args_os().skip(1).take_while(|a| a != "--").any(|a| a == "-h" || a == "--help") {
-        cli::print_help();
-        return process::ExitCode::SUCCESS;
-    }
+    let launch = match cli::parse_args() {
+        cli::Parsed::Launch(launch) => launch,
+        cli::Parsed::Exit(code) => return code,
+    };
 
     if cfg!(debug_assertions) {
         let hook = std::panic::take_hook();
@@ -71,23 +75,19 @@ fn main() -> process::ExitCode {
         }));
     }
 
-    match run() {
+    match run(launch) {
         Ok(()) => process::ExitCode::SUCCESS,
         Err(err) => {
-            sys::write_stdout(&format!("{}\n", FormatApperr::from(err)));
+            eprintln!("{}", FormatApperr::from(err));
             process::ExitCode::FAILURE
         }
     }
 }
 
-fn run() -> apperr::Result<()> {
+fn run(launch: cli::Launch) -> apperr::Result<()> {
     let _sys_deinit = sys::init();
-    arena::init(SCRATCH_ARENA_CAPACITY)?;
 
-    let Some(path) = cli::parse_args()? else {
-        return Ok(());
-    };
-    let document = document::Document::open(&path)?;
+    let document = document::Document::open(&launch.path, launch.goto)?;
     let mut state = State::new(document)?;
 
     if let Err(err) = Settings::reload() {
@@ -112,9 +112,8 @@ fn run() -> apperr::Result<()> {
     }
     // This will reopen stdin if it's redirected (which may fail) and switch
     // the terminal to raw mode which prevents the user from pressing Ctrl+C.
-    // `handle_args` may want to print a help message (must not fail),
-    // and reads files (may hang; should be cancellable with Ctrl+C).
-    // As such, we call this after `handle_args`.
+    // Opening the document reads the file, which may hang and should stay
+    // cancellable, so it runs first.
     sys::switch_modes()?;
 
     let mut vt_parser = vt::Parser::new();
