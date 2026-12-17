@@ -118,3 +118,19 @@ def a_resize_keeps_the_viewport():
             expect(b"line 020" in screen, f"the resize moved the viewport: {screen[:200]!r}")
             expect(b"line 000" not in screen, "the resize jumped to the top")
             ed.send(b"q")
+
+
+@test
+def keys_read_together_each_count():
+    # A held key repeats faster than frames are drawn, so several presses
+    # can arrive in one read; each is still a press.
+    import re
+    with tempfile.TemporaryDirectory() as d:
+        path = os.path.join(d, "rows.txt")
+        _write(path, ["row %03d" % i for i in range(1, 101)])
+        with Edit(["--eat", "--color", "never", path], cols=40, rows=10) as ed:
+            ed.send(b"jjjjj")
+            rows = re.findall(rb"row (\d{3})", ed.screen())
+            expect(rows[:1] == [b"006"], f"five presses in one read: {rows[:2]!r}")
+            ed.send(b"jq")
+            expect(ed._wait_exit(1.0), "q after j in the same read did not quit")

@@ -726,11 +726,9 @@ impl Tui {
             }
             Some(Input::Text(text)) => {
                 input_text = Some(text);
-                // TODO: the .len()==1 check causes us to ignore keyboard inputs that are faster than we process them.
-                // For instance, imagine the user presses "A" twice and we happen to read it in a single chunk.
-                // This causes us to ignore the keyboard input here. We need a way to inform the caller over
-                // how much of the input text we actually processed in a single frame. Or perhaps we could use
-                // the needs_settling logic?
+                // NOTE: only a lone character is a key: presses read in one chunk (a held key
+                // repeating) are text here. A consumer that wants each press reads
+                // `Context::key_presses`; single-letter shortcuts elsewhere still miss them.
                 if text.len() == 1 {
                     let ch = text.as_bytes()[0];
                     input_keyboard = InputKey::from_ascii(ch as char)
@@ -1969,6 +1967,18 @@ impl<'a> Context<'a, '_> {
     /// Returns None if the input was already consumed.
     pub fn keyboard_input(&self) -> Option<InputKey> {
         if self.input_consumed { None } else { self.input_keyboard }
+    }
+
+    /// Keyboard input as presses: one per character of a text chunk, else
+    /// the key itself. Text only counts as a key when it is one character
+    /// long, but presses that land in one read arrive as one chunk; a
+    /// consumer that wants every press, not text to insert, reads this.
+    /// Characters with no key of their own are skipped.
+    pub fn key_presses(&self) -> impl Iterator<Item = InputKey> + '_ {
+        let consumed = self.input_consumed;
+        let text = self.input_text.filter(|_| !consumed);
+        let key = self.input_keyboard.filter(|_| !consumed && text.is_none());
+        text.into_iter().flat_map(|t| t.chars().filter_map(InputKey::from_ascii)).chain(key)
     }
 
     /// Mouse-wheel delta since the last frame. Reported in cells; `y > 0`
