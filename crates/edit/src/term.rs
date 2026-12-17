@@ -11,6 +11,7 @@
 //! reflow buffers for ambiguous-width change, etc.) -- this module only
 //! emits + parses.
 
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
 use stdext::arena::scratch_arena;
@@ -26,20 +27,37 @@ pub struct TerminalProbe {
     pub ambiguous_width: CoordType,
 }
 
+/// Whether the modes [`setup`] sets are on, so they are restored once: a
+/// panic hook restores them and then unwinding drops the guard, and a second
+/// kitty pop would take the shell's own flags off the terminal's stack.
+static MODES_SET: AtomicBool = AtomicBool::new(false);
+
 /// RAII guard. Dropping it emits the inverse of the mode-switch sequences
 /// (alt-screen leave, mouse off, bracketed paste off, kitty kbd pop, cursor
 /// show, default cursor style, clear title).
-pub struct RestoreModes;
+pub struct RestoreModes(());
 
 impl Drop for RestoreModes {
     fn drop(&mut self) {
-        // Reverse order of the mode-set in `setup`. We deliberately do NOT
-        // reset 1036 (meta-sends-escape) because most apps expect it on.
-        // `CSI < u` pops the kitty kbd proto flags we pushed.
-        sys::write_stdout(
-            "\x1b[<u\x1b[0 q\x1b[?25h\x1b]0;\x07\x1b]22;default\x07\x1b[?1003;1006;2004l\x1b[?1049l",
-        );
+        restore_modes();
     }
+}
+
+/// Undo [`setup`]'s modes, if they are still set. For a panic hook, which
+/// runs while the guard is still alive.
+pub fn restore_modes() {
+    if let Some(seq) = take_restore() {
+        sys::write_stdout(seq);
+    }
+}
+
+fn take_restore() -> Option<&'static str> {
+    // Reverse order of the mode-set in `setup`. We deliberately do NOT
+    // reset 1036 (meta-sends-escape) because most apps expect it on.
+    // `CSI < u` pops the kitty kbd proto flags we pushed.
+    MODES_SET.swap(false, Ordering::Relaxed).then_some(
+        "\x1b[<u\x1b[0 q\x1b[?25h\x1b]0;\x07\x1b]22;default\x07\x1b[?1003;1006;2004l\x1b[?1049l",
+    )
 }
 
 /// Emit setup + probe sequences, then read terminal responses until CSI c
@@ -50,6 +68,7 @@ pub fn setup(
     vt_parser: &mut vt::Parser,
     fallback_palette: [StraightRgba; INDEXED_COLORS_COUNT],
 ) -> (TerminalProbe, RestoreModes) {
+    MODES_SET.store(true, Ordering::Relaxed);
     sys::write_stdout(concat!(
         // 1049: Alternative Screen Buffer
         // 1003: Any Event Mouse Tracking (motion without a button, for hover)
@@ -152,5 +171,17 @@ pub fn setup(
         }
     }
 
-    (TerminalProbe { indexed_colors, ambiguous_width }, RestoreModes)
+    (TerminalProbe { indexed_colors, ambiguous_width }, RestoreModes(()))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn modes_are_restored_once() {
+        MODES_SET.store(true, Ordering::Relaxed);
+        assert!(take_restore().is_some_and(|s| s.starts_with("\x1b[<u")));
+        assert_eq!(take_restore(), None);
+    }
 }

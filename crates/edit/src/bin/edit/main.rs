@@ -76,7 +76,7 @@ fn main() -> process::ExitCode {
     if cfg!(debug_assertions) {
         let hook = std::panic::take_hook();
         std::panic::set_hook(Box::new(move |info| {
-            drop(edit::term::RestoreModes);
+            edit::term::restore_modes();
             drop(sys::Deinit);
             hook(info);
         }));

@@ -127,7 +127,7 @@ impl Drop for PanicHookGuard {
 #[cfg(debug_assertions)]
 fn install_panic_hook() -> PanicHookGuard {
     install_panic_hook_with(|| {
-        drop(term::RestoreModes);
+        term::restore_modes();
         drop(sys::Deinit);
     })
 }
