@@ -94,7 +94,7 @@ pub fn setup(
                 vt::Token::Csi(csi) => match csi.final_byte {
                     'c' => done = true,
                     // CPR (Cursor Position Report) response.
-                    'R' => ambiguous_width = csi.params[1] as CoordType - 1,
+                    'R' => ambiguous_width = (csi.params[1] as CoordType - 1).clamp(1, 2),
                     _ => {}
                 },
                 vt::Token::Osc { mut data, partial } => {

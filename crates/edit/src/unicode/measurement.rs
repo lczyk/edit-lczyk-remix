@@ -1,3 +1,5 @@
+use std::sync::atomic::{AtomicUsize, Ordering};
+
 use stdext::cold_path;
 use stdext::unicode::Utf8Chars;
 
@@ -5,23 +7,23 @@ use super::tables::*;
 use crate::document::ReadableDocument;
 use crate::helpers::{CoordType, Point};
 
-// On one hand it's disgusting that I wrote this as a global variable, but on the
-// other hand, this isn't a public library API, and it makes the code a lot cleaner,
-// because we don't need to inject this once-per-process value everywhere.
-static mut AMBIGUOUS_WIDTH: usize = 1;
+// A global rather than a parameter threaded through every measurement. It is
+// set from each terminal probe -- twice in one process when eat's viewer hands
+// over to the editor -- so a buffer measured before a probe must be reflowed
+// when the value it was measured at changes.
+static AMBIGUOUS_WIDTH: AtomicUsize = AtomicUsize::new(1);
 
 /// Sets the width of "ambiguous" width characters as per "UAX #11: East Asian Width".
 ///
 /// Defaults to 1.
 pub fn setup_ambiguous_width(ambiguous_width: CoordType) {
-    unsafe { AMBIGUOUS_WIDTH = ambiguous_width as usize };
+    AMBIGUOUS_WIDTH.store(ambiguous_width as usize, Ordering::Relaxed);
 }
 
+/// The width measurements currently use for "ambiguous" characters.
 #[inline]
-fn ambiguous_width() -> usize {
-    // SAFETY: This is a global variable that is set once per process.
-    // It is never changed after that, so this is safe to call.
-    unsafe { AMBIGUOUS_WIDTH }
+pub fn ambiguous_width() -> usize {
+    AMBIGUOUS_WIDTH.load(Ordering::Relaxed)
 }
 
 /// Stores a position inside a [`ReadableDocument`].

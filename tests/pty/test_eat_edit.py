@@ -11,11 +11,11 @@ import tempfile
 import termios
 import time
 
-from framework import EXIT, Edit, expect, test
+from framework import EXIT, Edit, expect, probe_replies, test
 
 # The editor probes the terminal on startup just as the viewer did; these
 # stand in for the terminal's replies, as the harness does at spawn.
-PROBE_REPLIES = b"\x1b[1;2R\x1b[?62;c"
+PROBE_REPLIES = b"".join(probe_replies())
 
 
 def _rows(screen):
@@ -108,3 +108,18 @@ def quit_wins_over_a_later_press_in_the_same_read():
         with Edit(["--eat", "--color", "never", path], cols=60, rows=10) as ed:
             ed.send(b"qe")
             expect(ed._wait_exit(1.0), "q followed by e did not quit")
+
+
+@test
+def the_editor_measures_at_its_own_probed_width():
+    # The viewer's terminal reports ambiguous glyphs as two columns wide, the
+    # editor's as one: the editor must not keep measuring at two.
+    with tempfile.TemporaryDirectory() as d:
+        path = os.path.join(d, "box.txt")
+        with open(path, "w") as f:
+            f.write("\u00a7" * 30 + "END\n")
+        with Edit(["--eat", "--color", "never", path], cols=50, rows=10, ambiguous_width=2) as ed:
+            ed.send(b"e")
+            ed.send(b"".join(probe_replies(1)))
+            screen = ed.screen().decode("utf-8", "replace")
+            expect("\u00a7" * 30 + "END" in screen, "the line wrapped at the viewer's width")

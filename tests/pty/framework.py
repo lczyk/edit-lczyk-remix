@@ -237,6 +237,12 @@ def _set_winsize(fd: int, cols: int, rows: int) -> None:
     fcntl.ioctl(fd, termios.TIOCSWINSZ, struct.pack("HHHH", rows, cols, 0, 0))
 
 
+def probe_replies(ambiguous_width=1):
+    """The terminal's answers to the startup probe: the cursor position after
+    printing one ambiguous-width glyph, then the device attributes that end it."""
+    return (b"\x1b[1;%dR" % (ambiguous_width + 1), b"\x1b[?62;c")
+
+
 class Edit:
     """Spawns `edit` on a pseudo-terminal. Use as a context manager.
 
@@ -245,9 +251,11 @@ class Edit:
     assert against the most recent frame.
     """
 
-    def __init__(self, argv=None, cols=None, rows=None, env=None, argv0=None, cwd=None):
+    def __init__(self, argv=None, cols=None, rows=None, env=None, argv0=None, cwd=None,
+                 ambiguous_width=1):
         """`argv0` is what the binary sees itself called; `"eat"` takes
-        the symlink dispatch without needing a symlink."""
+        the symlink dispatch without needing a symlink. `ambiguous_width`
+        is what the stubbed terminal reports for an ambiguous-width glyph."""
         argv = argv or []
         if cols is None or rows is None:
             host_cols, host_rows = _host_term_size()
@@ -255,6 +263,7 @@ class Edit:
             rows = rows or host_rows
 
         self.buf = b""
+        self.ambiguous_width = ambiguous_width
         self.cols = cols
         self.rows = rows
         self._sanity_mark = sanity_mark()
@@ -327,7 +336,7 @@ class Edit:
         # where edit exited before reaching its probe phase (e.g. cli
         # error path): the PTY is then closed and writes raise EIO. In
         # that case ed.buf already holds whatever edit printed.
-        for reply in (b"\x1b[1;2R", b"\x1b[?62;c"):
+        for reply in probe_replies(self.ambiguous_width):
             try:
                 os.write(self.fd, reply)
             except OSError:

@@ -354,16 +354,16 @@ fn snapshot_header(
     )
 }
 
-/// `MountOpts::on_probe` callback: reflow the buffer iff the terminal
-/// reported ambiguous-width 2.
+/// `MountOpts::on_probe` callback: reflow the buffer iff the probed
+/// ambiguous width differs from the one it was measured at.
 ///
-/// The view reads the source into a `TextBuffer` before mounting, so the
-/// initial measurement ran at width 1. `mount` applies the probed width
-/// globally, but already-measured content keeps its stale wrap points
-/// until something recomputes them.
+/// The view reads the source into a `TextBuffer` before mounting. `mount`
+/// applies the probed width globally, but already-measured content keeps
+/// its stale wrap points until something recomputes them.
 fn reflow_on_ambiguous_width(buf: RcTextBuffer) -> crate::mount::ProbeCallback {
+    let measured_at = crate::unicode::ambiguous_width();
     Box::new(move |probe| {
-        if probe.ambiguous_width == 2 {
+        if probe.ambiguous_width as usize != measured_at {
             buf.borrow_mut().reflow();
         }
     })

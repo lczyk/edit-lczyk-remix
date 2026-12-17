@@ -185,9 +185,7 @@ where
     // has to land before the first draw. Buffers built before the mount
     // still carry measurements taken at the old width -- that's what
     // `on_probe` is for.
-    if probe.ambiguous_width == 2 {
-        crate::unicode::setup_ambiguous_width(2);
-    }
+    crate::unicode::setup_ambiguous_width(probe.ambiguous_width);
     if let Some(on_probe) = opts.on_probe {
         on_probe(&probe);
     }
