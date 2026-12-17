@@ -264,6 +264,7 @@ class Edit:
             rows = rows or host_rows
 
         self.buf = b""
+        self.exit_status = None
         self.ambiguous_width = ambiguous_width
         self.cols = cols
         self.rows = rows
@@ -456,16 +457,25 @@ class Edit:
         return ExpectError("\n".join(detail))
 
     def _wait_exit(self, timeout: float) -> bool:
+        return self.wait_exit(timeout) is not None
+
+    def wait_exit(self, timeout: float):
+        """Wait up to `timeout` for the child to exit. Its exit code, or the
+        negated signal that killed it, or None if it is still running."""
         deadline = time.monotonic() + timeout
-        while time.monotonic() < deadline:
+        while self.exit_status is None:
             try:
-                pid, _ = os.waitpid(self.pid, os.WNOHANG)
+                pid, raw = os.waitpid(self.pid, os.WNOHANG)
             except ChildProcessError:
-                return True
+                break
             if pid:
-                return True
+                sig = raw & 0x7F
+                self.exit_status = -sig if sig else raw >> 8
+                break
+            if time.monotonic() >= deadline:
+                break
             time.sleep(0.01)
-        return False
+        return self.exit_status
 
 
 # ---- assertions -----------------------------------------------------------

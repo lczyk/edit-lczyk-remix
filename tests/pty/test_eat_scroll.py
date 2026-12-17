@@ -133,7 +133,8 @@ def keys_read_together_each_count():
             rows = re.findall(rb"row (\d{3})", ed.screen())
             expect(rows[:1] == [b"006"], f"five presses in one read: {rows[:2]!r}")
             ed.send(b"jq")
-            expect(ed._wait_exit(1.0), "q after j in the same read did not quit")
+            status = ed.wait_exit(1.0)
+            expect(status == 0, f"q after j in the same read did not quit cleanly: {status}")
 
 
 @test
@@ -143,6 +144,9 @@ def presses_read_together_apply_in_order():
         path = os.path.join(d, "rows.txt")
         _write(path, ["row %03d" % i for i in range(1, 101)])
         with Edit(["--eat", "--color", "never", path], cols=40, rows=10) as ed:
+            ed.send(b"jjjjj")
+            rows = re.findall(rb"row (\d{3})", ed.screen())
+            expect(rows[:1] == [b"006"], f"setup: not scrolled off the top: {rows[:2]!r}")
             ed.send(b"Gg")
             rows = re.findall(rb"row (\d{3})", ed.screen())
             expect(rows[:1] == [b"001"], f"g after G did not end at the top: {rows[:2]!r}")
@@ -161,7 +165,8 @@ def a_copy_read_with_q_still_reaches_the_terminal():
             ed.send(primary("a"))
             mark = ed.mark()
             ed.send(primary("c") + b"q")
-            expect(ed._wait_exit(1.0), "q did not quit")
+            status = ed.wait_exit(1.0)
+            expect(status == 0, f"q did not quit cleanly: {status}")
             expect(b"\x1b]52;c;" in ed.buf[mark:], "the copy never reached the terminal")
 
 

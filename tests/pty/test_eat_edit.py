@@ -87,7 +87,8 @@ def terminal_is_restored_after_the_editor_exits():
             expect(b"file  edit  view" in ed.screen(), "e did not reach the editor")
             expect(not termios.tcgetattr(ed.fd)[3] & termios.ICANON, "the editor is not in raw mode")
             ed.send(EXIT)
-            expect(ed._wait_exit(2.0), "the editor did not exit")
+            status = ed.wait_exit(2.0)
+            expect(status == 0, f"the editor did not exit cleanly: {status}")
             expect(termios.tcgetattr(ed.fd)[3] & termios.ICANON, "the terminal was left in raw mode")
 
 
@@ -110,7 +111,8 @@ def quit_wins_over_a_later_press_in_the_same_read():
         _write_rows(path, 5)
         with Edit(["--eat", "--color", "never", path], cols=60, rows=10) as ed:
             ed.send(b"qe")
-            expect(ed._wait_exit(1.0), "q followed by e did not quit")
+            status = ed.wait_exit(1.0)
+            expect(status == 0, f"q followed by e did not quit cleanly: {status}")
 
 
 @test
