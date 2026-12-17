@@ -198,7 +198,7 @@ impl TextBuffer {
                 // The buffer cannot grow. That is only the end if the input
                 // ends too, or the document would be cut short.
                 let mut probe = [0u8; 1];
-                if reader.read(&mut probe)? == 0 {
+                if read_retrying(reader, &mut probe)? == 0 {
                     break;
                 }
                 return Err(io::Error::new(
@@ -207,7 +207,7 @@ impl TextBuffer {
                 ));
             }
 
-            let read = reader.read(gap)?;
+            let read = read_retrying(reader, gap)?;
             if read == 0 {
                 break;
             }
@@ -232,6 +232,16 @@ impl TextBuffer {
         }
         self.mark_as_clean();
         Ok(())
+    }
+}
+
+/// A read that a signal (a resize, say) interrupts is tried again.
+fn read_retrying(reader: &mut dyn Read, buf: &mut [u8]) -> io::Result<usize> {
+    loop {
+        match reader.read(buf) {
+            Err(e) if e.kind() == io::ErrorKind::Interrupted => {}
+            read => return read,
+        }
     }
 }
 
@@ -270,6 +280,38 @@ mod tests {
             tb.read_from(&mut &text[..100 * KIBI], hint).unwrap();
             assert_eq!(tb.text_length(), 100 * KIBI, "hint {hint:?}");
         }
+    }
+
+    /// Interrupted by a signal before every read.
+    struct Interrupted<'a> {
+        data: &'a [u8],
+        armed: bool,
+    }
+
+    impl Read for Interrupted<'_> {
+        fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+            self.armed = !self.armed;
+            if self.armed {
+                return Err(io::ErrorKind::Interrupted.into());
+            }
+            self.data.read(buf)
+        }
+    }
+
+    #[test]
+    fn a_signal_during_a_read_is_retried() {
+        let text = vec![b'x'; 200 * KIBI];
+        let mut tb = TextBuffer::new(true).unwrap();
+        // past the small buffer's capacity, so the overflow probe is hit too
+        let mut r = Interrupted { data: &text, armed: false };
+        match tb.read_from(&mut r, None) {
+            Err(IoError::Io(e)) => assert_eq!(e.kind(), io::ErrorKind::OutOfMemory),
+            _ => panic!("expected the overflow, not the signal"),
+        }
+
+        let mut tb = TextBuffer::new(false).unwrap();
+        tb.read_from(&mut Interrupted { data: &text, armed: false }, Some(text.len())).unwrap();
+        assert_eq!(tb.text_length(), text.len());
     }
 
     #[test]
