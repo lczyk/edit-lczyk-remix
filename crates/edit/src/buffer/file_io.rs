@@ -181,8 +181,9 @@ impl TextBuffer {
             // but if the size has changed for some reason, then `extra_chunk_size`
             // should be large enough to read the rest of it.
             // 4KiB is not too large and not too slow.
-            chunk_size = len;
             extra_chunk_size = 4 * KIBI;
+            // A hint of zero still reads: procfs and friends stat as empty.
+            chunk_size = len.max(extra_chunk_size);
         }
 
         loop {
@@ -238,6 +239,16 @@ mod tests {
             self.0 = &self.0[n..];
             Ok(n)
         }
+    }
+
+    #[test]
+    fn a_zero_size_hint_still_reads() {
+        // procfs and friends stat as empty and still have content.
+        let mut tb = TextBuffer::new(false).unwrap();
+        tb.read_from(&mut &b"cpu 1 2 3\n"[..], Some(0)).unwrap();
+        assert_eq!(tb.text_length(), 10);
+
+        assert!(tb.read_from(&mut FailsAfter(b""), Some(0)).is_err());
     }
 
     #[test]
