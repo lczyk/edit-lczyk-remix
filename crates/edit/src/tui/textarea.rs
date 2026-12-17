@@ -354,7 +354,9 @@ impl Context<'_, '_> {
                     // rather than leaving blank rows below it.
                     let tb = content.buffer.borrow();
                     let tail = (tb.visual_line_count() - node_prev.inner.height()).max(0);
-                    content.scroll_offset.y = tb.cursor_visual_pos().y.min(tail);
+                    // The caret's row, not the cursor's: at a wrap boundary
+                    // the caret is drawn at the start of the next row.
+                    content.scroll_offset.y = tb.caret_visual_pos().y.min(tail);
                 } else if scroll_bound_to_tail {
                     let lines = content.buffer.borrow().visual_line_count();
                     let tail = (lines - node_prev.inner.height()).max(0);

@@ -110,3 +110,26 @@ def a_name_that_is_not_utf8_is_refused_cleanly():
     proc = subprocess.run([EDIT_BIN, bad], capture_output=True, timeout=5)
     expect(proc.returncode == 1, f"edit: expected exit code 1, got {proc.returncode}")
     expect('refusing filename "x\ufffdy"'.encode() in proc.stderr, f"edit: {proc.stderr!r}")
+
+
+@test
+def goto_at_a_wrap_boundary_puts_the_caret_row_on_top():
+    # A column exactly where the line wraps is the start of the next row,
+    # which is where the caret is drawn and so the row that goes on top.
+    with tempfile.TemporaryDirectory() as tmp:
+        text = "".join(chr(ord("a") + i % 26) for i in range(300))
+        with open(os.path.join(tmp, "wide.txt"), "w") as f:
+            f.write("short\n" * 30 + text + "\n" + "short\n" * 30)
+        # `screen()` repaints one column narrower first; the last frame is
+        # the one at the real width.
+        def last_frame(ed):
+            return ed.screen().split(b"file  edit  view")[-1]
+
+        with Edit(["wide.txt:31"], cols=40, rows=12, cwd=tmp) as ed:
+            first_row = re.search(rb"(abcd[a-z]+)", last_frame(ed)).group(1)
+        width = len(first_row)
+        with Edit([f"wide.txt:31:{width + 1}"], cols=40, rows=12, cwd=tmp) as ed:
+            want = text[width:width + 8].encode()
+            top = re.search(rb"\x94\x82 ?([a-z]+)", last_frame(ed))
+            expect(top and top.group(1).startswith(want),
+                   f"top row is not the wrapped continuation: {top and top.group(1)!r}")
