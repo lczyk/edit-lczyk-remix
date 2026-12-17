@@ -176,15 +176,17 @@ def a_copy_read_with_q_still_reaches_the_terminal():
 @test
 def a_scroll_right_read_with_a_scroll_down_sees_the_new_rows():
     # The rightward bound comes from the rows on screen: `l` must see the
-    # wide row that `j`, read in the same chunk, brought into view.
+    # wide row that `j`, read in the same chunk, brought into view. So must
+    # a wheel step right after one down.
     with tempfile.TemporaryDirectory() as d:
         path = os.path.join(d, "rows.txt")
         wide = "wide" + "".join("<%03d>" % i for i in range(60))
         _write(path, ["s%d" % i for i in range(1, 8)] + [wide] + ["t"] * 20)
-        for down in (b"j", b"\x1b[B"):
+        wheel_down, wheel_right = b"\x1b[<65;5;4M", b"\x1b[<67;5;4M"
+        for down, right in ((b"j", b"l"), (b"\x1b[B", b"l"), (wheel_down, wheel_right)):
             with Edit(["--eat", "--color", "never", "--wrap", "never", path],
                       cols=40, rows=8) as ed:
-                ed.send(down + b"l")
+                ed.send(down + right)
                 screen = ed.screen()
                 expect(b"<002>" in screen and b"wide<000>" not in screen,
                        f"the scroll right after {down!r} was lost")

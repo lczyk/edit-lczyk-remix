@@ -267,7 +267,8 @@ where
 {
     let mut drew = false;
     let mut absorbed = false;
-    let mut unpresented = false;
+    // The axis of the mouse run drawn but not yet presented: horizontal or not.
+    let mut run: Option<bool> = None;
     for event in events {
         if tui.absorb_idle_motion(&event) {
             absorbed = true;
@@ -276,18 +277,24 @@ where
         // Anything but the mouse is presented on its own, as if read alone:
         // some of what a press consults, like the horizontal scroll bound,
         // only settles in a render. A run of mouse events shares a frame,
-        // since a flick is dozens of wheel steps and each would repaint.
-        let alone = !matches!(event, input::Input::Mouse(_));
-        if alone && unpresented {
+        // since a flick is dozens of wheel steps and each would repaint, but
+        // one that turns to the other axis is presented at the turn, for the
+        // same bound.
+        let axis = match &event {
+            input::Input::Mouse(m) => Some(m.scroll.x != 0),
+            _ => None,
+        };
+        if run.is_some() && run != axis {
             present(tui, draw, out)?;
         }
         draw_one(tui, draw, Some(event))?;
         drew = true;
-        unpresented = !alone;
-        if alone {
+        run = axis;
+        if axis.is_none() {
             present(tui, draw, out)?;
         }
     }
+    let mut unpresented = run.is_some();
     // A read with no events (a tick) still gets a frame. One of nothing but
     // idle mouse motion needs none, unless a tick is due.
     if !drew && (!absorbed || due) {
