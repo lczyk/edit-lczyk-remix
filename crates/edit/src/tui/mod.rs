@@ -1969,6 +1969,11 @@ impl<'a> Context<'a, '_> {
         if self.input_consumed { None } else { self.input_keyboard }
     }
 
+    /// Whether this frame carries a key or text that nothing has consumed.
+    pub fn has_typed_input(&self) -> bool {
+        !self.input_consumed && (self.input_keyboard.is_some() || self.input_text.is_some())
+    }
+
     /// Mouse-wheel delta since the last frame. Reported in cells; `y > 0`
     /// is wheel-down (content scrolls up), `y < 0` is wheel-up. Always
     /// observable -- the field is read by the textarea path

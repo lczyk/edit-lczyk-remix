@@ -85,6 +85,25 @@ def e_does_nothing_without_a_file():
 
 
 @test
+def e_without_a_file_leaves_a_clicked_view_where_it_is():
+    # A click focuses the textarea. A key the viewer does not act on must not
+    # reach it either: the read-only buffer refuses the write, but the
+    # textarea still scrolls back to the clicked row. `screen()` resizes,
+    # which snaps a focused textarea too, so this reads the raw output: a
+    # jump back would have to draw the clicked row again.
+    with Edit(["--eat", "--color", "never", "-x", "--", "seq", "-f", "row %03g", "1", "100"],
+              cols=60, rows=12) as ed:
+        ed.send(b"\x1b[<0;10;4M")
+        ed.send(b"\x1b[<0;10;4m")
+        for _ in range(30):
+            ed.send(b"j", settle=0.02)
+        for key in (b"e", b"x", "\u00a7".encode()):
+            mark = ed.mark()
+            ed.send(key)
+            expect(b"row 003" not in ed.plain_since(mark), f"{key!r} scrolled back to the click")
+
+
+@test
 def terminal_is_restored_after_the_editor_exits():
     with tempfile.TemporaryDirectory() as d:
         path = os.path.join(d, "rows.txt")

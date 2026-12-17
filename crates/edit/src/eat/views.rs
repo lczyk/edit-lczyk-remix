@@ -133,16 +133,17 @@ pub(crate) fn run_snapshot(
         // What this frame changed, so the header is rebuilt once at the end.
         let mut touched = false;
 
-        // The textarea is mounted unfocused (no cursor block painted), so
-        // it ignores keys and we translate them to scroll requests here.
+        // Keys are the viewer's, translated to scroll requests here. None
+        // reach the textarea: a click focuses it, and a key or text it got
+        // would scroll back to the cursor even though the write is refused.
         if let Some(k) = ctx.keyboard_input()
             && let Some(action) = viewer::classify(k)
-            && (editable || action != ViewerKey::Edit)
         {
             let body_h = (ctx.size().height - 1).max(1) as CoordType;
             ctx.set_input_consumed();
             match action {
                 ViewerKey::Quit => return ControlFlow::Break(()),
+                ViewerKey::Edit if !editable => {}
                 ViewerKey::Edit => {
                     let (logical, _) = buf.borrow().resolve_visual_pos(Point { x: 0, y: top_row });
                     outcome = Outcome::Edit { line: logical.y };
@@ -179,6 +180,9 @@ pub(crate) fn run_snapshot(
                     b.request_scroll_to_tail();
                 }
             }
+        }
+        if ctx.has_typed_input() {
+            ctx.set_input_consumed();
         }
 
         // A load in flight: has it landed? Checked every frame; the tick
