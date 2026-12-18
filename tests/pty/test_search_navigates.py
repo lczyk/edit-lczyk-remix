@@ -10,8 +10,8 @@ def needle_reflected_and_enter_navigates():
         ed.send(b"foo")
         expect(b"Find: foo" in ed.plain, "needle 'foo' not reflected in Find panel")
 
-        ed.send(ENTER)
-        expect(b"foo" in ed.plain, "'foo' not in rendered frame after first Enter")
-
-        ed.send(ENTER)
-        expect(b"foo" in ed.plain, "'foo' disappeared after second Enter")
+        # typing selected the hit on line 2. Enter steps to line 3, then wraps.
+        for want in (b"3:10", b"2:21"):
+            mark = ed.mark()
+            ed.send(ENTER)
+            expect(want in ed.plain_since(mark), f"Enter did not move to {want!r}")

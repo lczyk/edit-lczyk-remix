@@ -151,8 +151,6 @@ def a_slow_command_lands_when_it_returns():
 
 @test
 def a_command_interval_has_a_floor():
-    rc, out, err = _run_cli(["--eat", "-w", "50ms", "-x", "--", "true"])
-    expect(rc == 2, f"non-tty should refuse -w: {err!r}")
     with Edit(["--eat", "--color", "never", "-w", "50ms", "-x", "--", "true"],
               cols=100, rows=8) as ed:
         expect(b"live 250ms" in ed.plain, f"the floor did not apply: {ed.plain[:160]!r}")

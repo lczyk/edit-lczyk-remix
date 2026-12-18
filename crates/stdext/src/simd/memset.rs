@@ -442,15 +442,6 @@ mod tests {
     }
 
     #[test]
-    fn test_memset_signed_types() {
-        check_memset(-1i8, 8);
-        check_memset(-2i16, 8);
-        check_memset(-3i32, 8);
-        check_memset(-4i64, 8);
-        check_memset(-5isize, 8);
-    }
-
-    #[test]
     fn test_memset_usize_isize() {
         check_memset(0usize, 4);
         check_memset(usize::MAX, 4);

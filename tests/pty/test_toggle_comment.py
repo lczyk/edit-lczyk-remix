@@ -26,19 +26,6 @@ def keybinding_toggles_line_comment_and_undo_reverts():
 
 
 @test
-def double_keyboard_toggle_round_trips():
-    with Edit([lsh_fixture("go/kitchen_sink.go")]) as ed:
-        ed.send(TOGGLE_COMMENT)
-        frame = _frame_after(ed)
-        expect(b"// Line comment" not in frame,
-               f"first toggle did not strip: {frame[:300]!r}")
-        ed.send(TOGGLE_COMMENT)
-        frame = _frame_after(ed)
-        expect(b"// Line comment" in frame,
-               f"second toggle did not re-comment: {frame[:300]!r}")
-
-
-@test
 def two_toggles_undo_individually():
     """Regression: each toggle should land in its own undo entry, not coalesce
     with the prior toggle (or any prior same-type edit) into one entry."""

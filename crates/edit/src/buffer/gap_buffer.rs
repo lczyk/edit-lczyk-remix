@@ -459,7 +459,6 @@ mod tests {
     #[test]
     fn new_small_is_empty() {
         let b = GapBuffer::new(true).unwrap();
-        assert_eq!(b.len(), 0);
         assert_eq!(b.generation(), 0);
         assert_eq!(collect(&b), b"");
     }
@@ -496,27 +495,21 @@ mod tests {
     }
 
     #[test]
-    fn replace_deletes_range() {
-        let mut b = GapBuffer::new(true).unwrap();
-        b.replace(0..0, b"abcdef");
-        b.replace(2..4, b"");
-        assert_eq!(collect(&b), b"abef");
-    }
-
-    #[test]
-    fn replace_substitutes_range() {
-        let mut b = GapBuffer::new(true).unwrap();
-        b.replace(0..0, b"abcdef");
-        b.replace(2..4, b"XY");
-        assert_eq!(collect(&b), b"abXYef");
-    }
-
-    #[test]
-    fn replace_substitutes_with_longer() {
-        let mut b = GapBuffer::new(true).unwrap();
-        b.replace(0..0, b"abcdef");
-        b.replace(2..4, b"WXYZ");
-        assert_eq!(collect(&b), b"abWXYZef");
+    fn replace_swaps_a_range_for_any_length() {
+        // (text, range, replacement, result)
+        type Case = (&'static [u8], std::ops::Range<usize>, &'static [u8], &'static [u8]);
+        let cases: [Case; 4] = [
+            (b"abcdef", 2..4, b"", b"abef"),
+            (b"abcdef", 2..4, b"XY", b"abXYef"),
+            (b"abcdef", 2..4, b"WXYZ", b"abWXYZef"),
+            (b"abcdefghij", 2..8, b"X", b"abXij"),
+        ];
+        for (text, range, with, want) in cases {
+            let mut b = GapBuffer::new(true).unwrap();
+            b.replace(0..0, text);
+            b.replace(range.clone(), with);
+            assert_eq!(collect(&b), want, "{range:?} -> {with:?}");
+        }
     }
 
     #[test]
@@ -570,14 +563,6 @@ mod tests {
     }
 
     #[test]
-    fn replace_substitutes_with_shorter() {
-        let mut b = GapBuffer::new(true).unwrap();
-        b.replace(0..0, b"abcdefghij");
-        b.replace(2..8, b"X");
-        assert_eq!(collect(&b), b"abXij");
-    }
-
-    #[test]
     fn replace_out_of_bounds_clamped() {
         let mut b = GapBuffer::new(true).unwrap();
         b.replace(0..0, b"abc");
@@ -599,7 +584,6 @@ mod tests {
         let mut b = GapBuffer::new(true).unwrap();
         b.replace(0..0, b"hello");
         b.clear();
-        assert_eq!(b.len(), 0);
         assert_eq!(collect(&b), b"");
     }
 
@@ -666,7 +650,6 @@ mod tests {
         let empty: &[u8] = b"";
         let changed = b.copy_from(&empty);
         assert!(changed);
-        assert_eq!(b.len(), 0);
         assert_eq!(collect(&b), b"");
     }
 

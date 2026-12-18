@@ -9,7 +9,7 @@ field in the program.
 
 import sys
 
-from framework import ENTER, ESC, FIND, Edit, csi_u, expect, fixture, test
+from framework import FIND, Edit, csi_u, expect, fixture, test
 
 _MAC = sys.platform == "darwin"
 
@@ -62,10 +62,7 @@ def window_actions_still_work_from_a_field():
         ed.send(GO_TO_LINE)
         screen = ed.screen()
         expect(b"hello world" in screen, "go_to_line damaged the document")
-        # The go-to-line modal is a dialog with its own input field.
-        expect(b":" in screen, "the go-to-line modal did not open")
-        ed.send(ESC)
-        ed.send(ENTER, drain=False)
+        expect(b"Go to Line" in screen, "the go-to-line modal did not open")
 
 @test
 def bare_insert_does_not_flip_overtype_in_a_field():

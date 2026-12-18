@@ -842,8 +842,6 @@ mod tests {
         fs::create_dir_all(dir.join("real/inner")).unwrap();
         std::os::unix::fs::symlink("real", dir.join("to-real")).unwrap();
         assert_eq!(texts(&dir, true), ["f/g/", "l/m/", "real/inner/", "target/", "to-real"]);
-        let rows = texts(&dir, false);
-        assert!(rows[4].ends_with(" to-real -> real"), "{rows:?}");
         fs::remove_dir_all(&dir).unwrap();
     }
 

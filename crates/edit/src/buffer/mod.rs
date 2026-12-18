@@ -2562,13 +2562,14 @@ mod tests {
     }
 
     #[test]
-    fn find_with_no_match_leaves_the_selection_alone() {
+    fn find_with_no_match_selects_nothing() {
         if !icu_available() {
             return;
         }
         let mut tb = buf_with("alpha\nbeta\n");
+        select(&mut tb, Point { x: 0, y: 1 }, Point { x: 4, y: 1 });
         tb.find_and_select("nowhere", SearchOptions::default()).unwrap();
-        assert!(selected_text(&tb).is_none_or(|s| s != "nowhere"));
+        assert_eq!(selected_text(&tb), None);
     }
 
     #[test]
@@ -3239,14 +3240,6 @@ mod tests {
     }
 
     #[test]
-    fn toggle_per_line_block_comment_wrap_each_line() {
-        let mut tb = buf_with("foo\nbar\n");
-        select(&mut tb, Point { x: 0, y: 0 }, Point { x: 0, y: 1 });
-        tb.toggle_per_line_block_comment("<!--", "-->");
-        assert_eq!(dump(&tb), "<!-- foo -->\n<!-- bar -->\n");
-    }
-
-    #[test]
     fn toggle_per_line_block_comment_round_trip() {
         let mut tb = buf_with("foo\nbar\n");
         select(&mut tb, Point { x: 0, y: 0 }, Point { x: 0, y: 1 });
@@ -3307,14 +3300,6 @@ mod tests {
         select(&mut tb, Point { x: 0, y: 0 }, Point { x: 0, y: 1 });
         tb.toggle_per_line_block_comment("<!--", "-->");
         assert_eq!(dump(&tb), "  <!-- foo -->\n<!-- bar -->\n");
-    }
-
-    #[test]
-    fn toggle_block_comment_wraps_selection() {
-        let mut tb = buf_with("foo bar\n");
-        select(&mut tb, Point { x: 4, y: 0 }, Point { x: 7, y: 0 });
-        tb.toggle_block_comment("/*", "*/");
-        assert_eq!(dump(&tb), "foo /* bar */\n");
     }
 
     #[test]
@@ -3403,81 +3388,39 @@ mod tests {
     }
 
     #[test]
-    fn render_empty_buffer_smoke() {
-        let mut tb = TextBuffer::new(true).unwrap();
-        tb.set_width(80);
-        render_smoke(&mut tb, Point { x: 0, y: 0 }, rect(80, 24), true, None, &mut fb_at(80, 24));
-    }
-
-    #[test]
-    fn render_one_line_smoke() {
-        let mut tb = buf_with("hello world\n");
-        tb.set_width(80);
-        render_smoke(&mut tb, Point { x: 0, y: 0 }, rect(80, 24), true, None, &mut fb_at(80, 24));
-    }
-
-    #[test]
-    fn render_many_lines_smoke() {
-        let mut tb = buf_with("a\nb\nc\nd\ne\nf\n");
-        tb.set_width(80);
-        render_smoke(&mut tb, Point { x: 0, y: 0 }, rect(80, 24), true, None, &mut fb_at(80, 24));
-    }
-
-    #[test]
-    fn render_with_selection_smoke() {
-        let mut tb = buf_with("hello world\nsecond line\n");
-        tb.set_width(80);
-        select(&mut tb, Point { x: 0, y: 0 }, Point { x: 5, y: 1 });
-        render_smoke(&mut tb, Point { x: 0, y: 0 }, rect(80, 24), true, None, &mut fb_at(80, 24));
-    }
-
-    #[test]
-    fn render_unfocused_with_selection_smoke() {
-        let mut tb = buf_with("hello world\n");
-        tb.set_width(80);
-        select(&mut tb, Point { x: 0, y: 0 }, Point { x: 5, y: 0 });
-        render_smoke(&mut tb, Point { x: 0, y: 0 }, rect(80, 24), false, None, &mut fb_at(80, 24));
-    }
-
-    #[test]
-    fn render_with_cursor_override_smoke() {
-        // Animator-style override -- the visible cursor lerps to a
-        // position offset from the authoritative logical cursor.
-        let mut tb = buf_with("hello world\n");
-        tb.set_width(80);
-        tb.cursor_move_to_logical(Point { x: 11, y: 0 });
-        render_smoke(
-            &mut tb,
-            Point { x: 0, y: 0 },
-            rect(80, 24),
-            true,
-            Some(Point { x: 5, y: 0 }),
-            &mut fb_at(80, 24),
-        );
-    }
-
-    #[test]
-    fn render_with_tabs_smoke() {
-        let mut tb = buf_with("\thello\n\t\tworld\n");
-        tb.set_width(80);
-        render_smoke(&mut tb, Point { x: 0, y: 0 }, rect(80, 24), true, None, &mut fb_at(80, 24));
-    }
-
-    #[test]
-    fn render_with_control_chars_smoke() {
-        // Buffer w/ a literal byte 0x07 (BEL) -- exercises the
-        // control-char visualiser path.
-        let mut tb = TextBuffer::new(true).unwrap();
-        tb.write_raw(b"hi\x07there\n");
-        tb.set_width(80);
-        render_smoke(&mut tb, Point { x: 0, y: 0 }, rect(80, 24), true, None, &mut fb_at(80, 24));
-    }
-
-    #[test]
-    fn render_scrolled_smoke() {
-        let mut tb = buf_with("a\nb\nc\nd\ne\nf\ng\nh\n");
-        tb.set_width(80);
-        render_smoke(&mut tb, Point { x: 0, y: 3 }, rect(80, 24), true, None, &mut fb_at(80, 24));
+    fn render_paths_do_not_panic() {
+        // Paths through layout and paint, each with nothing to assert but
+        // that it does not panic. The override is the animator's: the drawn
+        // cursor lerps behind the logical one. BEL takes the control-char
+        // visualiser.
+        type Case = (&'static str, Option<(Point, Point)>, Point, CoordType, bool, Option<Point>);
+        let p = |x, y| Point { x, y };
+        let cases: [Case; 8] = [
+            ("", None, p(0, 0), 0, true, None),
+            ("hello world\n", None, p(0, 0), 0, true, None),
+            ("hello world\nsecond line\n", Some((p(0, 0), p(5, 1))), p(0, 0), 0, true, None),
+            ("hello world\n", Some((p(0, 0), p(5, 0))), p(0, 0), 0, false, None),
+            ("hello world\n", None, p(11, 0), 0, true, Some(p(5, 0))),
+            ("\thello\n\t\tworld\n", None, p(0, 0), 0, true, None),
+            ("hi\x07there\n", None, p(0, 0), 0, true, None),
+            ("a\nb\nc\nd\ne\nf\ng\nh\n", None, p(0, 0), 3, true, None),
+        ];
+        for (text, sel, caret, scroll_y, focused, cursor_override) in cases {
+            let mut tb = buf_with(text);
+            tb.set_width(80);
+            tb.cursor_move_to_logical(caret);
+            if let Some((beg, end)) = sel {
+                select(&mut tb, beg, end);
+            }
+            render_smoke(
+                &mut tb,
+                p(0, scroll_y),
+                rect(80, 24),
+                focused,
+                cursor_override,
+                &mut fb_at(80, 24),
+            );
+        }
     }
 
     // Layout-pass tests. layout() is &self / pure -- assertions can

@@ -94,12 +94,6 @@ mod tests {
     use super::*;
 
     #[test]
-    fn empty_input_does_not_panic() {
-        let _ = hash(0, b"");
-        let _ = hash(0xdead_beef, b"");
-    }
-
-    #[test]
     fn deterministic() {
         for seed in [0u64, 1, 42, 0xdead_beef, u64::MAX] {
             for data in [b"".as_ref(), b"a", b"hello, world", &[0u8; 100][..]] {

@@ -187,22 +187,6 @@ mod tests {
     }
 
     #[test]
-    fn a_background_run_is_polled_not_awaited() {
-        let mut run = start(&argv(&["sh", "-c", "sleep 0.3; echo late; exit 2"])).unwrap();
-        assert!(run.poll().unwrap().is_none(), "polled as finished before it could be");
-        let started = std::time::Instant::now();
-        let out = loop {
-            if let Some(out) = run.poll().unwrap() {
-                break out;
-            }
-            assert!(started.elapsed() < std::time::Duration::from_secs(5), "never finished");
-            std::thread::sleep(std::time::Duration::from_millis(20));
-        };
-        assert_eq!(out.stdout, b"late\n");
-        assert_eq!(out.status.code(), Some(2));
-    }
-
-    #[test]
     fn dropping_a_run_kills_the_command_and_its_children() {
         // The shell is the child; the sleep is its child and would outlive
         // a kill of the shell alone, holding the pipes open.

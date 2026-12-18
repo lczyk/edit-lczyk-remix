@@ -6,46 +6,11 @@ consulted the config for them. Rebinding one relabelled the menubar and
 changed nothing else.
 """
 
-import contextlib
-import os
-
-from framework import END, UNDO, Edit, config_home, csi_u, expect, fixture, test
+from framework import END, UNDO, Edit, bindings, csi_u, expect, fixture, test
 
 # Chords nothing binds by default, so a pass cannot come from the built-ins.
 CTRL_U = csi_u(ord("u"), ctrl=True)
 CTRL_J = csi_u(ord("j"), ctrl=True)
-
-
-def _config_path() -> str:
-    return os.path.join(config_home(), "edit", "keybindings.yaml")
-
-
-@contextlib.contextmanager
-def bindings(**overrides):
-    """Overlay `overrides` on the config for the duration of the block.
-
-    `merge_file` applies the file on top of the shipped defaults, so a mapping
-    holding only these entries leaves every other action alone. The previous
-    contents are restored on the way out -- the config dir is shared by the
-    whole run.
-    """
-    path = _config_path()
-    os.makedirs(os.path.dirname(path), exist_ok=True)
-    previous = None
-    if os.path.exists(path):
-        with open(path, "rb") as f:
-            previous = f.read()
-    body = "keybindings:\n" + "".join(f'  {k}: "{v}"\n' for k, v in overrides.items())
-    with open(path, "w", encoding="utf-8") as f:
-        f.write(body)
-    try:
-        yield
-    finally:
-        if previous is None:
-            os.unlink(path)
-        else:
-            with open(path, "wb") as f:
-                f.write(previous)
 
 
 @test

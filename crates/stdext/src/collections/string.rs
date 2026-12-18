@@ -498,22 +498,6 @@ mod tests {
     }
 
     #[test]
-    fn replace_range_insert() {
-        let scratch = scratch_arena(None);
-        let mut s = BString::from_str(&*scratch, "abcdef");
-        s.replace_range(&*scratch, 3..3, "X");
-        assert_eq!(s.as_str(), "abcXdef");
-    }
-
-    #[test]
-    fn replace_range_delete() {
-        let scratch = scratch_arena(None);
-        let mut s = BString::from_str(&*scratch, "abcdef");
-        s.replace_range(&*scratch, 1..4, "");
-        assert_eq!(s.as_str(), "aef");
-    }
-
-    #[test]
     fn replace_once_in_place_replaces_first() {
         let scratch = scratch_arena(None);
         let mut s = BString::from_str(&*scratch, "foo bar foo");

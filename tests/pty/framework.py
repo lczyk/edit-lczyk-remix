@@ -28,6 +28,7 @@ of the mirrored output so the real terminal doesn't reply to them.
 
 import argparse
 import atexit
+import contextlib
 import fcntl
 import importlib.util
 import io
@@ -124,6 +125,34 @@ def config_home() -> str:
         _CONFIG_HOME = tempfile.mkdtemp(prefix="edit-pty-config-")
         atexit.register(shutil.rmtree, _CONFIG_HOME, True)
     return _CONFIG_HOME
+
+
+@contextlib.contextmanager
+def bindings(**overrides):
+    """Overlay `overrides` on the keybindings config for the duration of the block.
+
+    `merge_file` applies the file on top of the shipped defaults, so a mapping
+    holding only these entries leaves every other action alone. The previous
+    contents are restored on the way out -- the config dir is shared by the
+    whole run.
+    """
+    path = os.path.join(config_home(), "edit", "keybindings.yaml")
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    previous = None
+    if os.path.exists(path):
+        with open(path, "rb") as f:
+            previous = f.read()
+    body = "keybindings:\n" + "".join(f'  {k}: "{v}"\n' for k, v in overrides.items())
+    with open(path, "w", encoding="utf-8") as f:
+        f.write(body)
+    try:
+        yield
+    finally:
+        if previous is None:
+            os.unlink(path)
+        else:
+            with open(path, "wb") as f:
+                f.write(previous)
 
 
 def lsh_fixture(name: str) -> str:

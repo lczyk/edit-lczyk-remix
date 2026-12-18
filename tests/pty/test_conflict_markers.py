@@ -17,7 +17,6 @@ from framework import (
 @test
 def conflict_markers_render_in_plain_text():
     with Edit([fixture("conflict.txt")]) as ed:
-        expect(b"<<<<<<< HEAD" in ed.plain, "missing marker text")
         expect(FG_CONFLICT_MARKER + b"<<<<<<< HEAD" in ed.buf,
                "opening marker not rendered with the conflict colour")
         expect(FG_CONFLICT_MARKER + b">>>>>>> feature" in ed.buf,

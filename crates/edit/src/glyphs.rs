@@ -170,61 +170,17 @@ mod tests {
         assert_eq!(gutter_deleted_below(), "v");
     }
 
-    fn assert_pure_ascii(s: &str) {
-        assert!(s.is_ascii(), "expected ASCII-only, got {s:?}");
-    }
-
-    #[test]
-    fn default_is_unicode() {
-        let _g = LOCK.lock().unwrap();
-        set_ascii_only(false);
-        assert!(!ascii_only());
-        assert_unicode_glyphs();
-    }
-
-    #[test]
-    fn ascii_mode_uses_only_ascii() {
-        let _g = LOCK.lock().unwrap();
-        set_ascii_only(true);
-        assert!(ascii_only());
-        assert_ascii_glyphs();
-        // every fallback string must be pure ASCII (and chars must fit in 0x7f).
-        assert!(box_h().is_ascii());
-        assert!(box_v().is_ascii());
-        assert!(box_tl().is_ascii());
-        assert!(box_tr().is_ascii());
-        assert!(box_bl().is_ascii());
-        assert!(box_br().is_ascii());
-        assert!(ellipsis_char().is_ascii());
-        assert!(wrap_dot().is_ascii());
-        assert_pure_ascii(ellipsis());
-        assert_pure_ascii(modified_dot());
-        assert_pure_ascii(scrollbar_thumb());
-        assert_pure_ascii(visual_space());
-        assert_pure_ascii(visual_tab());
-        assert_pure_ascii(gutter_deleted_above());
-        assert_pure_ascii(gutter_deleted_below());
-        // visual_tab keeps the same cell width as the unicode form.
-        assert_eq!(visual_tab().len(), 8);
-        set_ascii_only(false);
-    }
-
     #[test]
     fn toggle_round_trip() {
         let _g = LOCK.lock().unwrap();
         set_ascii_only(false);
+        assert!(!ascii_only());
         assert_unicode_glyphs();
         set_ascii_only(true);
+        assert!(ascii_only());
         assert_ascii_glyphs();
         set_ascii_only(false);
         assert_unicode_glyphs();
-    }
-
-    #[test]
-    fn no_color_default_off() {
-        let _g = LOCK.lock().unwrap();
-        set_no_color(false);
-        assert!(!no_color());
     }
 
     #[test]

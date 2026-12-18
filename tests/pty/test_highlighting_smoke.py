@@ -20,7 +20,6 @@ from framework import (
 @test
 def highlighting_renders():
     with Edit([fixture("smoke.md")]) as ed:
-        expect(b"# heading" in ed.plain, "missing heading text")
         expect(FG_KEYWORD_OTHER + b"# heading" in ed.buf,
                "heading not rendered with heading colour")
         colours = distinct_fg_colors(ed.buf)

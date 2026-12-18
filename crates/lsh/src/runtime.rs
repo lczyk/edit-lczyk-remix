@@ -1633,7 +1633,17 @@ mod tests {
     use stdext::arena::scratch_arena;
 
     use super::*;
-    use crate::compiler::{Compiler, SerializedCharset};
+    use crate::compiler::{Assembly, Compiler, SerializedCharset};
+
+    /// Compile a single-definition source, with its charsets serialised for
+    /// the runtime.
+    fn assemble<'a>(arena: &'a Arena, src: &str) -> (Assembly<'a>, Vec<SerializedCharset>) {
+        let mut compiler = Compiler::new(arena);
+        compiler.parse("test.lsh", src).unwrap();
+        let assembly = compiler.assemble().unwrap();
+        let charsets = assembly.charsets.iter().map(|cs| cs.serialize()).collect();
+        (assembly, charsets)
+    }
 
     /// Compile a single-definition source and run it over `lines`, returning
     /// the `(kind, text)` spans of each line.
@@ -1641,12 +1651,7 @@ mod tests {
         let _ = stdext::arena::init(16 * 1024 * 1024);
 
         let arena = scratch_arena(None);
-        let mut compiler = Compiler::new(&arena);
-        compiler.parse("test.lsh", src).unwrap();
-        let assembly = compiler.assemble().unwrap();
-
-        let charsets: Vec<SerializedCharset> =
-            assembly.charsets.iter().map(|cs| cs.serialize()).collect();
+        let (assembly, charsets) = assemble(&arena, src);
         let max_id = assembly.highlight_kinds.iter().map(|hk| hk.value).max().unwrap_or(0);
         let mut kind_names: Vec<&str> = vec![""; max_id as usize + 1];
         for hk in &assembly.highlight_kinds {
@@ -1698,11 +1703,7 @@ mod tests {
     fn kinds_and_tags(src: &str, lines: &[&str]) -> Vec<(Vec<String>, ConflictTag)> {
         let _ = stdext::arena::init(16 * 1024 * 1024);
         let arena = scratch_arena(None);
-        let mut compiler = Compiler::new(&arena);
-        compiler.parse("test.lsh", src).unwrap();
-        let assembly = compiler.assemble().unwrap();
-        let charsets: Vec<SerializedCharset> =
-            assembly.charsets.iter().map(|cs| cs.serialize()).collect();
+        let (assembly, charsets) = assemble(&arena, src);
         let mut kind_names: Vec<&str> = vec![""; assembly.highlight_kinds.len()];
         for hk in &assembly.highlight_kinds {
             kind_names[hk.value as usize] = hk.identifier;
@@ -1856,11 +1857,7 @@ mod tests {
     fn a_snapshot_taken_inside_a_block_carries_the_fork() {
         let _ = stdext::arena::init(16 * 1024 * 1024);
         let arena = scratch_arena(None);
-        let mut compiler = Compiler::new(&arena);
-        compiler.parse("test.lsh", COMMENT_DEF).unwrap();
-        let assembly = compiler.assemble().unwrap();
-        let charsets: Vec<SerializedCharset> =
-            assembly.charsets.iter().map(|cs| cs.serialize()).collect();
+        let (assembly, charsets) = assemble(&arena, COMMENT_DEF);
         let keyword =
             assembly.highlight_kinds.iter().find(|hk| hk.identifier == "keyword").unwrap().value;
         let entry = assembly.entrypoints[0].address as u32;
@@ -2141,11 +2138,9 @@ mod tests {
     fn a_saved_capture_survives_snapshot_and_restore() {
         let _ = stdext::arena::init(16 * 1024 * 1024);
         let arena = scratch_arena(None);
-        let mut compiler = Compiler::new(&arena);
-        compiler
-            .parse(
-                "test.lsh",
-                "#[display_name = \"T\"]\n\
+        let (assembly, charsets) = assemble(
+            &arena,
+            "#[display_name = \"T\"]\n\
                  #[path = \"**/*.t\"]\n\
                  pub fn t() {\n\
                      if /<<(\\w+)/ { save $1; }\n\
@@ -2156,11 +2151,7 @@ mod tests {
                          if /.*/ { yield string; }\n\
                      }\n\
                  }\n",
-            )
-            .unwrap();
-        let assembly = compiler.assemble().unwrap();
-        let charsets: Vec<SerializedCharset> =
-            assembly.charsets.iter().map(|cs| cs.serialize()).collect();
+        );
         let entry = assembly.entrypoints[0].address as u32;
         let mut runtime = Runtime::new(&assembly.instructions, &assembly.strings, &charsets, entry);
 
@@ -2300,20 +2291,14 @@ mod tests {
     fn an_empty_line_still_yields_two_spans() {
         let _ = stdext::arena::init(16 * 1024 * 1024);
         let arena = scratch_arena(None);
-        let mut compiler = Compiler::new(&arena);
-        compiler
-            .parse(
-                "test.lsh",
-                "#[display_name = \"T\"]\n\
+        let (assembly, charsets) = assemble(
+            &arena,
+            "#[display_name = \"T\"]\n\
                  #[path = \"**/*.t\"]\n\
                  pub fn t() {\n\
                      if /.*/ { yield string; }\n\
                  }\n",
-            )
-            .unwrap();
-        let assembly = compiler.assemble().unwrap();
-        let charsets: Vec<SerializedCharset> =
-            assembly.charsets.iter().map(|cs| cs.serialize()).collect();
+        );
         let entry = assembly.entrypoints[0].address as u32;
         let mut runtime = Runtime::new(&assembly.instructions, &assembly.strings, &charsets, entry);
 

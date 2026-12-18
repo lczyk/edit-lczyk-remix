@@ -64,7 +64,6 @@ mod tests {
     #[test]
     fn map_non_empty_and_attribute_kinds_present() {
         let map = ansi16_color_map();
-        assert!(!map.is_empty());
         assert_eq!(map[HighlightKind::Comment as usize], "\x1b[32m");
         assert_eq!(map[HighlightKind::String as usize], "\x1b[91m");
         assert_eq!(map[HighlightKind::Other as usize], "");

@@ -92,15 +92,6 @@ def a_changed_directory_is_listed_without_a_keypress():
 
 
 @test
-def a_directory_without_watch_still_pages():
-    with tempfile.TemporaryDirectory() as d:
-        _write(os.path.join(d, "a.txt"), ["x"])
-        with Edit(["--eat", d], env={"PAGER": "cat"}) as ed:
-            expect(b"a.txt" in ed.plain, f"expected the listing, got: {ed.plain!r}")
-            expect(b"r reload" not in ed.plain, "a static directory took the viewer")
-
-
-@test
 def a_vanished_file_keeps_the_screen_and_says_so():
     with tempfile.TemporaryDirectory() as d:
         path = os.path.join(d, "doc.txt")

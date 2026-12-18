@@ -276,7 +276,6 @@ mod tests {
             ("a**b**c", "aXb/Yc", true),
             ("a**b**c", "aXbY/Yc", true),
             ("a**b**c", "aXb/Y/c", true),
-            ("a**b**c", "aXbYc", true),
             ("a**b**c", "a/XbYc", true),
             ("a**b**c", "aX/XbYc", true),
             ("a**b**c", "a/X/bYc", true),

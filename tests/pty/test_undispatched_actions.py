@@ -7,37 +7,7 @@ Rebinding them, or using the shipped default, did nothing. Word wrap toggled
 only via a hardcoded Alt+Z inside the textarea, which no config could move.
 """
 
-import contextlib
-import os
-
-from framework import ESC, Edit, config_home, csi_u, expect, fixture, test
-
-
-def _config_path() -> str:
-    return os.path.join(config_home(), "edit", "keybindings.yaml")
-
-
-@contextlib.contextmanager
-def bindings(**overrides):
-    """Overlay `overrides` on the config, restoring it afterwards."""
-    path = _config_path()
-    os.makedirs(os.path.dirname(path), exist_ok=True)
-    previous = None
-    if os.path.exists(path):
-        with open(path, "rb") as f:
-            previous = f.read()
-    body = "keybindings:\n" + "".join(f'  {k}: "{v}"\n' for k, v in overrides.items())
-    with open(path, "w", encoding="utf-8") as f:
-        f.write(body)
-    try:
-        yield
-    finally:
-        if previous is None:
-            os.unlink(path)
-        else:
-            with open(path, "wb") as f:
-                f.write(previous)
-
+from framework import ESC, Edit, bindings, csi_u, expect, fixture, test
 
 # Chords nothing else binds, so a pass cannot come from another handler.
 CTRL_G = csi_u(ord("g"), ctrl=True)

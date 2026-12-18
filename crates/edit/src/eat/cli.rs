@@ -729,35 +729,16 @@ mod tests {
     // --- line range parsing ---
 
     #[test]
-    fn line_range_single() {
-        let r = parse_line_range("5").unwrap();
-        assert_eq!(r.start, Some(5));
-        assert_eq!(r.end, None);
-    }
-
-    #[test]
-    fn line_range_start_only() {
-        let r = parse_line_range("5:").unwrap();
-        assert_eq!(r.start, Some(5));
-        assert_eq!(r.end, None);
-    }
-
-    #[test]
-    fn line_range_end_only() {
-        let r = parse_line_range(":10").unwrap();
-        assert_eq!(r.start, None);
-        assert_eq!(r.end, Some(10));
-    }
-
-    #[test]
-    fn line_range_both() {
-        let r = parse_line_range("5:10").unwrap();
-        assert_eq!(r.start, Some(5));
-        assert_eq!(r.end, Some(10));
-    }
-
-    #[test]
-    fn line_range_empty() {
+    fn line_range_parses() {
+        for (text, start, end) in [
+            ("5", Some(5), None),
+            ("5:", Some(5), None),
+            (":10", None, Some(10)),
+            ("5:10", Some(5), Some(10)),
+        ] {
+            let r = parse_line_range(text).unwrap();
+            assert_eq!((r.start, r.end), (start, end), "{text:?}");
+        }
         assert!(parse_line_range("").is_err());
     }
 
