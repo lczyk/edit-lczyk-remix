@@ -1,5 +1,5 @@
 {"line":1,"kind":"comment","text":"# General Settings"}
-{"line":2,"kind":"other","text":"[General]"}
+{"line":2,"kind":"meta.header","text":"[General]"}
 {"line":3,"kind":"variable","text":"enabled"}
 {"line":3,"kind":"other","text":" = true"}
 {"line":4,"kind":"variable","text":"debug"}
@@ -8,7 +8,7 @@
 {"line":5,"kind":"other","text":" = info"}
 {"line":6,"kind":"variable","text":"max_connections"}
 {"line":6,"kind":"other","text":" = 1000"}
-{"line":8,"kind":"other","text":"[SSL]"}
+{"line":8,"kind":"meta.header","text":"[SSL]"}
 {"line":9,"kind":"variable","text":"enabled"}
 {"line":9,"kind":"other","text":" = true"}
 {"line":10,"kind":"variable","text":"cert_file"}

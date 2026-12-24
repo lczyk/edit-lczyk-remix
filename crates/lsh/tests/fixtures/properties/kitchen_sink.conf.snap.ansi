@@ -1,11 +1,11 @@
 \x1b[32m# General Settings\x1b[m
-[General]
+\x1b[94m[General]\x1b[m
 \x1b[96menabled\x1b[m = true
 \x1b[96mdebug\x1b[m = false
 \x1b[96mlog_level\x1b[m = info
 \x1b[96mmax_connections\x1b[m = 1000
 
-[SSL]
+\x1b[94m[SSL]\x1b[m
 \x1b[96menabled\x1b[m = true
 \x1b[96mcert_file\x1b[m = /etc/ssl/certs/server.crt
 \x1b[96mkey_file\x1b[m = /etc/ssl/private/server.key
