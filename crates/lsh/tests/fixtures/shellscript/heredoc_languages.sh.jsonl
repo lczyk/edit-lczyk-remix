@@ -1,0 +1,150 @@
+{"line":1,"kind":"comment","text":"#!/usr/local/bin/busybox sh"}
+{"line":2,"kind":"comment","text":"# The first telling line of a heredoc picks the language of its body."}
+{"line":4,"kind":"other","text":"cat > "}
+{"line":4,"kind":"string","text":"\""}
+{"line":4,"kind":"variable","text":"$1"}
+{"line":4,"kind":"string","text":"/generated.service\""}
+{"line":4,"kind":"other","text":" <<EOF"}
+{"line":5,"kind":"meta.header","text":"[Service]"}
+{"line":6,"kind":"variable","text":"Type"}
+{"line":6,"kind":"other","text":"=oneshot"}
+{"line":7,"kind":"comment","text":"# comment"}
+{"line":8,"kind":"variable","text":"ExecStart"}
+{"line":8,"kind":"other","text":"=/bin/sh -c "}
+{"line":8,"kind":"string","text":"'true'"}
+{"line":10,"kind":"meta.header","text":"[Install]"}
+{"line":11,"kind":"variable","text":"WantedBy"}
+{"line":11,"kind":"other","text":"=multi-user.target"}
+{"line":12,"kind":"other","text":"EOF"}
+{"line":13,"kind":"other","text":"echo "}
+{"line":13,"kind":"string","text":"\"after unit\""}
+{"line":15,"kind":"other","text":"cat <<-'UNIT' > late.timer"}
+{"line":17,"kind":"string","text":"\t# a comment before the first section"}
+{"line":19,"kind":"meta.header","text":"\t[Timer]"}
+{"line":20,"kind":"other","text":"\t"}
+{"line":20,"kind":"variable","text":"OnBootSec"}
+{"line":20,"kind":"other","text":"=5min"}
+{"line":21,"kind":"other","text":"\tUNIT"}
+{"line":22,"kind":"other","text":"echo "}
+{"line":22,"kind":"string","text":"\"after late header\""}
+{"line":24,"kind":"other","text":"cat <<EOF"}
+{"line":25,"kind":"other","text":"{"}
+{"line":26,"kind":"other","text":"  "}
+{"line":26,"kind":"variable","text":"\"name\""}
+{"line":26,"kind":"other","text":": "}
+{"line":26,"kind":"string","text":"\"$name\""}
+{"line":26,"kind":"other","text":","}
+{"line":27,"kind":"other","text":"  "}
+{"line":27,"kind":"variable","text":"\"count\""}
+{"line":27,"kind":"other","text":": "}
+{"line":27,"kind":"constant.numeric","text":"3"}
+{"line":27,"kind":"other","text":","}
+{"line":28,"kind":"other","text":"  "}
+{"line":28,"kind":"variable","text":"\"on\""}
+{"line":28,"kind":"other","text":": "}
+{"line":28,"kind":"constant.language","text":"true"}
+{"line":29,"kind":"other","text":"}"}
+{"line":30,"kind":"other","text":"EOF"}
+{"line":31,"kind":"other","text":"echo "}
+{"line":31,"kind":"string","text":"\"after json\""}
+{"line":33,"kind":"other","text":"curl -d @- "}
+{"line":33,"kind":"string","text":"\""}
+{"line":33,"kind":"variable","text":"$url"}
+{"line":33,"kind":"string","text":"\""}
+{"line":33,"kind":"other","text":" <<JSON"}
+{"line":34,"kind":"other","text":"{"}
+{"line":34,"kind":"variable","text":"\"id\""}
+{"line":34,"kind":"other","text":": "}
+{"line":34,"kind":"constant.numeric","text":"1"}
+{"line":34,"kind":"other","text":", "}
+{"line":34,"kind":"variable","text":"\"tags\""}
+{"line":34,"kind":"other","text":": ["}
+{"line":34,"kind":"string","text":"\"a\""}
+{"line":34,"kind":"other","text":", "}
+{"line":34,"kind":"constant.language","text":"null"}
+{"line":34,"kind":"other","text":"]}"}
+{"line":35,"kind":"other","text":"JSON"}
+{"line":36,"kind":"other","text":"echo "}
+{"line":36,"kind":"string","text":"\"after one-line json\""}
+{"line":38,"kind":"other","text":"cat <<'PY' > script.py"}
+{"line":39,"kind":"comment","text":"#!/usr/bin/env python3"}
+{"line":40,"kind":"keyword.other","text":"import"}
+{"line":40,"kind":"other","text":" sys"}
+{"line":41,"kind":"comment","text":"\"\"\"EOF\"\"\""}
+{"line":42,"kind":"keyword.control","text":"for"}
+{"line":42,"kind":"other","text":" x "}
+{"line":42,"kind":"keyword.other","text":"in"}
+{"line":42,"kind":"other","text":" "}
+{"line":42,"kind":"method","text":"range"}
+{"line":42,"kind":"other","text":"("}
+{"line":42,"kind":"constant.numeric","text":"3"}
+{"line":42,"kind":"other","text":"):"}
+{"line":43,"kind":"other","text":"    "}
+{"line":43,"kind":"method","text":"print"}
+{"line":43,"kind":"other","text":"("}
+{"line":43,"kind":"string","text":"\"x\""}
+{"line":43,"kind":"other","text":", x)"}
+{"line":44,"kind":"other","text":"PY"}
+{"line":45,"kind":"other","text":"echo "}
+{"line":45,"kind":"string","text":"\"after python\""}
+{"line":47,"kind":"other","text":"cat <<'EOF' > script.sh"}
+{"line":48,"kind":"comment","text":"#!/bin/sh"}
+{"line":49,"kind":"keyword.control","text":"if"}
+{"line":49,"kind":"other","text":" "}
+{"line":49,"kind":"constant.language","text":"true"}
+{"line":49,"kind":"other","text":"; "}
+{"line":49,"kind":"keyword.control","text":"then"}
+{"line":49,"kind":"other","text":" echo "}
+{"line":49,"kind":"string","text":"\""}
+{"line":49,"kind":"variable","text":"$HOME"}
+{"line":49,"kind":"string","text":"\""}
+{"line":49,"kind":"other","text":"; "}
+{"line":49,"kind":"keyword.control","text":"fi"}
+{"line":50,"kind":"other","text":"EOF"}
+{"line":51,"kind":"other","text":"echo "}
+{"line":51,"kind":"string","text":"\"after shell\""}
+{"line":53,"kind":"other","text":"out="}
+{"line":53,"kind":"variable","text":"$("}
+{"line":53,"kind":"other","text":"cat <<EOF"}
+{"line":54,"kind":"meta.header","text":"[Unit]"}
+{"line":55,"kind":"variable","text":"Description"}
+{"line":55,"kind":"other","text":"=in a substitution"}
+{"line":56,"kind":"other","text":"EOF"}
+{"line":57,"kind":"variable","text":")"}
+{"line":58,"kind":"other","text":"echo "}
+{"line":58,"kind":"string","text":"\"after substitution\""}
+{"line":60,"kind":"comment","text":"# Not a header, not an object."}
+{"line":61,"kind":"other","text":"cat <<EOF"}
+{"line":62,"kind":"string","text":"[not] a header"}
+{"line":63,"kind":"string","text":"[Service]"}
+{"line":64,"kind":"string","text":"{{ template }}"}
+{"line":65,"kind":"other","text":"EOF"}
+{"line":66,"kind":"other","text":"cat <<EOF"}
+{"line":67,"kind":"other","text":"EOF"}
+{"line":68,"kind":"other","text":"echo "}
+{"line":68,"kind":"string","text":"\"after plain bodies\""}
+{"line":70,"kind":"comment","text":"# A script with its own heredoc hides the outer close."}
+{"line":71,"kind":"other","text":"cat <<'EOF' > nested.sh"}
+{"line":72,"kind":"comment","text":"#!/bin/bash"}
+{"line":73,"kind":"other","text":"cat <<INNER"}
+{"line":74,"kind":"string","text":"inner text"}
+{"line":75,"kind":"other","text":"INNER"}
+{"line":76,"kind":"other","text":"echo "}
+{"line":76,"kind":"string","text":"\"inner\""}
+{"line":77,"kind":"other","text":"EOF"}
+{"line":78,"kind":"keyword.control","text":"if"}
+{"line":78,"kind":"other","text":" "}
+{"line":78,"kind":"constant.language","text":"true"}
+{"line":78,"kind":"other","text":"; "}
+{"line":78,"kind":"keyword.control","text":"then"}
+{"line":78,"kind":"other","text":" echo "}
+{"line":78,"kind":"string","text":"\"still shell\""}
+{"line":78,"kind":"other","text":"; "}
+{"line":78,"kind":"keyword.control","text":"fi"}
+{"line":79,"kind":"other","text":"cat <<EOF"}
+{"line":80,"kind":"meta.header","text":"[Unit]"}
+{"line":81,"kind":"variable","text":"After"}
+{"line":81,"kind":"other","text":"=network.target"}
+{"line":82,"kind":"other","text":"EOF"}
+{"line":83,"kind":"other","text":"echo "}
+{"line":83,"kind":"keyword.control","text":"done"}

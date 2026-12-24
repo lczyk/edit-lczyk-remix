@@ -53,6 +53,111 @@ fn shell_param_expansion() {
     }
 }
 
+// Entered at the end of the opener line. The first line that isn't blank or a
+// comment picks the language of the body; with no match the body is a string.
+fn shell_heredoc() {
+    loop {
+        await input;
+        if /\t*/ {}
+        if $saved {
+            if /$/ { yield other; return; }
+        }
+        if /\[[A-Za-z][^\]"]*\]\s*$/ {
+            yield meta.header;
+            shell_heredoc_properties();
+            return;
+        } else if /[{\[]\s*$/ {
+            yield other;
+            shell_heredoc_json();
+            return;
+        } else if /\{\s*("[^"]*")\s*:/ {
+            yield $1 as variable;
+            yield other;
+            json();
+            if /.*/ {}
+            shell_heredoc_json();
+            return;
+        } else if /#!\/(?:usr\/)?(?:local\/)?bin\/(?:env\s+|busybox\s+)?(?:ba|da|z)?sh\>.*/ {
+            yield comment;
+            shell_heredoc_shell();
+            return;
+        } else if /#!\/(?:usr\/)?(?:local\/)?bin\/(?:env\s+)?python.*/ {
+            yield comment;
+            shell_heredoc_python();
+            return;
+        } else if /\s*[#;].*/ {
+            yield string;
+        } else if /\s*$/ {
+            yield string;
+        } else {
+            if /.*/ {}
+            yield string;
+            break;
+        }
+    }
+
+    loop {
+        await input;
+        if /\t*/ {}
+        if $saved {
+            if /$/ { yield other; return; }
+        }
+        if /.*/ {}
+        yield string;
+    }
+}
+
+// The shell_heredoc_*() loops are copies: functions take no arguments.
+fn shell_heredoc_properties() {
+    loop {
+        await input;
+        if /\t*/ {}
+        if $saved {
+            if /$/ { yield other; return; }
+        }
+        properties();
+        if /.*/ {}
+    }
+}
+
+fn shell_heredoc_json() {
+    loop {
+        await input;
+        if /\t*/ {}
+        if $saved {
+            if /$/ { yield other; return; }
+        }
+        json();
+        if /.*/ {}
+    }
+}
+
+// A heredoc inside the script takes over the one saved delimiter, so the
+// outer close goes unseen. What follows it is shell code all the same.
+fn shell_heredoc_shell() {
+    loop {
+        await input;
+        if /\t*/ {}
+        if $saved {
+            if /$/ { yield other; return; }
+        }
+        shellscript();
+        if /.*/ {}
+    }
+}
+
+fn shell_heredoc_python() {
+    loop {
+        await input;
+        if /\t*/ {}
+        if $saved {
+            if /$/ { yield other; return; }
+        }
+        python();
+        if /.*/ {}
+    }
+}
+
 // Consumes one token, or a single stray character, unless at end of line.
 fn shell_token() {
     if /#.*/ {
@@ -105,18 +210,7 @@ fn shell_token() {
         // lets it sit behind tabs.
         save $1;
         yield other;
-        loop {
-            await input;
-            if /\t*/ {}
-            if $saved {
-                if /$/ {
-                    yield other;
-                    break;
-                }
-            }
-            if /.*/ {}
-            yield string;
-        }
+        shell_heredoc();
     } else if /\$(?:\(\([^)]*\)\)|[A-Za-z_]\w*|\d+|[#?*!@$-])/ {
         // $var, $((1+2)), etc.
         yield variable;

@@ -1,0 +1,84 @@
+\x1b[32m#!/usr/local/bin/busybox sh\x1b[m
+\x1b[32m# The first telling line of a heredoc picks the language of its body.\x1b[m
+
+cat > \x1b[91m"\x1b[m\x1b[96m$1\x1b[m\x1b[91m/generated.service"\x1b[m <<EOF
+\x1b[94m[Service]\x1b[m
+\x1b[96mType\x1b[m=oneshot
+\x1b[32m# comment\x1b[m
+\x1b[96mExecStart\x1b[m=/bin/sh -c \x1b[91m'true'\x1b[m
+
+\x1b[94m[Install]\x1b[m
+\x1b[96mWantedBy\x1b[m=multi-user.target
+EOF
+echo \x1b[91m"after unit"\x1b[m
+
+cat <<-'UNIT' > late.timer
+
+\x1b[91m	# a comment before the first section\x1b[m
+
+\x1b[94m	[Timer]\x1b[m
+	\x1b[96mOnBootSec\x1b[m=5min
+	UNIT
+echo \x1b[91m"after late header"\x1b[m
+
+cat <<EOF
+{
+  \x1b[96m"name"\x1b[m: \x1b[91m"$name"\x1b[m,
+  \x1b[96m"count"\x1b[m: \x1b[92m3\x1b[m,
+  \x1b[96m"on"\x1b[m: \x1b[94mtrue\x1b[m
+}
+EOF
+echo \x1b[91m"after json"\x1b[m
+
+curl -d @- \x1b[91m"\x1b[m\x1b[96m$url\x1b[m\x1b[91m"\x1b[m <<JSON
+{\x1b[96m"id"\x1b[m: \x1b[92m1\x1b[m, \x1b[96m"tags"\x1b[m: [\x1b[91m"a"\x1b[m, \x1b[94mnull\x1b[m]}
+JSON
+echo \x1b[91m"after one-line json"\x1b[m
+
+cat <<'PY' > script.py
+\x1b[32m#!/usr/bin/env python3\x1b[m
+\x1b[94mimport\x1b[m sys
+\x1b[32m"""EOF"""\x1b[m
+\x1b[95mfor\x1b[m x \x1b[94min\x1b[m \x1b[93mrange\x1b[m(\x1b[92m3\x1b[m):
+    \x1b[93mprint\x1b[m(\x1b[91m"x"\x1b[m, x)
+PY
+echo \x1b[91m"after python"\x1b[m
+
+cat <<'EOF' > script.sh
+\x1b[32m#!/bin/sh\x1b[m
+\x1b[95mif\x1b[m \x1b[94mtrue\x1b[m; \x1b[95mthen\x1b[m echo \x1b[91m"\x1b[m\x1b[96m$HOME\x1b[m\x1b[91m"\x1b[m; \x1b[95mfi\x1b[m
+EOF
+echo \x1b[91m"after shell"\x1b[m
+
+out=\x1b[96m$(\x1b[mcat <<EOF
+\x1b[94m[Unit]\x1b[m
+\x1b[96mDescription\x1b[m=in a substitution
+EOF
+\x1b[96m)\x1b[m
+echo \x1b[91m"after substitution"\x1b[m
+
+\x1b[32m# Not a header, not an object.\x1b[m
+cat <<EOF
+\x1b[91m[not] a header\x1b[m
+\x1b[91m[Service]\x1b[m
+\x1b[91m{{ template }}\x1b[m
+EOF
+cat <<EOF
+EOF
+echo \x1b[91m"after plain bodies"\x1b[m
+
+\x1b[32m# A script with its own heredoc hides the outer close.\x1b[m
+cat <<'EOF' > nested.sh
+\x1b[32m#!/bin/bash\x1b[m
+cat <<INNER
+\x1b[91minner text\x1b[m
+INNER
+echo \x1b[91m"inner"\x1b[m
+EOF
+\x1b[95mif\x1b[m \x1b[94mtrue\x1b[m; \x1b[95mthen\x1b[m echo \x1b[91m"still shell"\x1b[m; \x1b[95mfi\x1b[m
+cat <<EOF
+\x1b[94m[Unit]\x1b[m
+\x1b[96mAfter\x1b[m=network.target
+EOF
+echo \x1b[95mdone\x1b[m
+
