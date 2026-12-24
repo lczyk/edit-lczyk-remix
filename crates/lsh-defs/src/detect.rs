@@ -150,15 +150,16 @@ pub fn language_from_shebang(head: &[u8]) -> Option<&'static Language> {
     }
     let body = &line[2..];
 
-    // Walk whitespace-separated tokens. Skip flags (`-S`, `-u`, ...) and the
-    // `env` wrapper itself; the first remaining token names the interpreter.
+    // Walk whitespace-separated tokens. Skip flags (`-S`, `-u`, ...), the `env`
+    // wrapper and multicall binaries, which name their applet next; the first
+    // remaining token names the interpreter.
     let mut interpreter: Option<&[u8]> = None;
     for tok in body.split(|&b| b == b' ' || b == b'\t') {
         if tok.is_empty() || tok.starts_with(b"-") {
             continue;
         }
         let base = basename(tok);
-        if base == b"env" {
+        if matches!(base, b"env" | b"busybox" | b"toybox") {
             continue;
         }
         interpreter = Some(base);
@@ -443,6 +444,14 @@ mod tests {
         // dash/ksh/ash/mksh go via the alias map, not lang.shebangs
         assert_eq!(id(b"#!/bin/dash\n"), Some("shellscript"));
         assert_eq!(id(b"#!/usr/bin/env ksh\n"), Some("shellscript"));
+    }
+
+    #[test]
+    fn shebang_multicall() {
+        assert_eq!(id(b"#!/usr/local/bin/busybox sh\n"), Some("shellscript"));
+        assert_eq!(id(b"#!/bin/busybox awk -f\n"), Some("awk"));
+        assert_eq!(id(b"#!/bin/toybox sh\n"), Some("shellscript"));
+        assert_eq!(id(b"#!/bin/busybox\n"), None);
     }
 
     #[test]
