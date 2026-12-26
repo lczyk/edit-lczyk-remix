@@ -219,8 +219,10 @@ impl Entry {
 /// Render the listing of `dir`, one row per entry.
 pub(crate) fn render(dir: &Path, opts: Opts) -> io::Result<Vec<Row>> {
     // The status covers the whole subtree, so it is fetched once and also
-    // tells the walk which directories not to enter.
-    let git = if opts.plain { None } else { gutter::git::dir_status(dir).ok() };
+    // tells the walk which directories not to enter. A flat plain listing
+    // has no use for either.
+    let enters = opts.depth.is_some_and(|d| d > 1);
+    let git = if opts.plain && !enters { None } else { gutter::git::dir_status(dir).ok() };
     let ignored: Vec<&str> = git
         .iter()
         .flatten()
@@ -777,6 +779,26 @@ mod tests {
         // the full row keeps the columns in front of the branches.
         let full = render(&dir, Opts { plain: false, ..unicode }).unwrap();
         assert_eq!(full[2].text, "   0 \u{2502}   \u{2514}\u{2500}\u{2500} x.txt");
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn a_plain_tree_does_not_enter_an_ignored_directory_either() {
+        let dir = scratch_dir("plain-ignored");
+        let git = |args: &[&str]| {
+            let ok = std::process::Command::new("git").arg("-C").arg(&dir).args(args).status();
+            assert!(ok.unwrap().success(), "git {args:?}");
+        };
+        git(&["init", "-q"]);
+        fs::write(dir.join(".gitignore"), "target/\n").unwrap();
+        fs::create_dir(dir.join("target")).unwrap();
+        fs::write(dir.join("target/out.o"), "").unwrap();
+        fs::create_dir(dir.join("src")).unwrap();
+        fs::write(dir.join("src/lib.rs"), "").unwrap();
+        assert_eq!(
+            tree(&dir, usize::MAX),
+            ["|-- .git/", "|-- src/", "|   `-- lib.rs", "|-- target/", "`-- .gitignore"]
+        );
         fs::remove_dir_all(&dir).unwrap();
     }
 
