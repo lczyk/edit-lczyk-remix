@@ -26,8 +26,8 @@ stdout is a terminal:
 directory, which only takes the viewer live, it never changes which renderer
 is picked, and errors where the viewer would not be.
 
-`--plain` (`-p`) drops highlighting, decorations and paging -- it makes `eat`
-behave like plain `cat`.
+`--plain` (`-p`) drops highlighting, decorations and automatic paging -- it
+makes `eat` behave like plain `cat`. `--paging=always` still pages.
 
 With no arguments and a tty on stdin, `eat` lists the working directory, like
 `ls` -- the same as `eat .`. With piped stdin and no arguments, it reads stdin.
@@ -37,7 +37,7 @@ Use `-` to name stdin explicitly.
 
 ```
 -l, --language <LANG>   override syntax detection
--p, --plain             no highlighting, decorations, or paging
+-p, --plain             no highlighting, decorations, or automatic paging
 -n, --number            show line numbers
     --line-range <R>    N | N: | :M | N:M
     --color <WHEN>      auto (default) | always | never
@@ -81,11 +81,11 @@ The editor itself only consults `NO_COLOR`, not `FORCE_COLOR`.
 
 ### Paging
 
-`--paging=auto` pages when stdout is a tty, a pager can be found and `--plain`
-is not given. The pager is resolved as `EAT_PAGER`, then `PAGER`, then a `$PATH`
-walk for `less`. When the pager is `less`, `eat` passes `-R` (raw ansi through)
-and `-F` (quit if the content fits one screen), plus a chop flag when
-`--wrap=never`.
+The viewer scrolls by itself, so only the stream is paged. `--paging=auto`
+pages when stdout is a tty, a pager can be found and `--plain` is not given.
+The pager is resolved as `EAT_PAGER`, then `PAGER`, then a `$PATH` walk for
+`less`. When the pager is `less`, `eat` passes `-R` (raw ansi through) and `-F`
+(quit if the content fits one screen), plus a chop flag when `--wrap=never`.
 
 Paging forces colour on: through the pipe to the pager, the tty check would
 otherwise read false and strip it.
@@ -139,7 +139,7 @@ eat -w 2s .                        # the listing, git column included
 
 The optional value accepts `500ms`, `30s`, `1m`, `1.5s`, or a bare number
 meaning seconds. Bare `-w` polls every second, or every
-`EAT_WATCH_INTERVAL_MS` milliseconds when that is a positive number. Intervals below 50 ms
+`EAT_WATCH_INTERVAL_MS` milliseconds when that is a positive whole number. Intervals below 50 ms
 are clamped, and a command or a directory is polled no faster than every
 250 ms, since each poll is a spawn (`git status`, for a directory inside a
 repository). The header says `live 500ms` while it is on. A command slower
@@ -267,7 +267,8 @@ sees them; a terminal gets box drawing):
 - `.git` and directories git ignores are shown but not entered, so
   `target/` and `node_modules/` stay one row. Outside a repository nothing
   else is pruned. Symlinks are never followed.
-- A collapsed chain (`foo/bar/baz/`) is one row, and its entries follow it.
+- A collapsed chain (`foo/bar/baz/`) is one row, ignored or not, and its
+  entries follow it unless it is ignored.
 - The git column still sums up: a directory shows the most notable status
   anywhere below it, down to the leaves, whether or not they are listed.
 - `--plain` keeps the branches, since without them a tree is a list of
