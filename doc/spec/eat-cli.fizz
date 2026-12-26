@@ -162,8 +162,10 @@ transition assertion AfterSeparatorEverythingIsPositional(before, after):   # C4
             and after.number == before.number)
 
 transition assertion WatchTakesADurationOrTheDefault(before, after):   # C2
-    if not before.want_dur or len(after.argv) == len(before.argv):
+    if not before.want_dur or (len(after.argv) == len(before.argv) and not after.done):
         return True
+    if after.done:
+        return after.watch == DEFAULT_MS and not after.want_dur
     if after.last == '2s':
         return after.watch == 2000 and after.files == before.files
     return after.watch == DEFAULT_MS
