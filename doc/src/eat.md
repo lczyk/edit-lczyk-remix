@@ -78,7 +78,7 @@ Precedence, highest first:
 1. `--color always` / `--color never`.
 2. `FORCE_COLOR` -- any non-empty value other than `0` forces colour on.
 3. `NO_COLOR` -- any non-empty value forces colour off, per <https://no-color.org>.
-4. Whether stdout is a tty.
+4. Whether stdout is a tty, or a pager is running.
 
 The editor itself only consults `NO_COLOR`, not `FORCE_COLOR`.
 
@@ -89,9 +89,6 @@ pages when stdout is a tty, a pager can be found and `--plain` is not given.
 The pager is resolved as `EAT_PAGER`, then `PAGER`, then a `$PATH` walk for
 `less`. When the pager is `less`, `eat` passes `-R` (raw ansi through) and `-F`
 (quit if the content fits one screen), plus a chop flag when `--wrap=never`.
-
-Paging forces colour on: through the pipe to the pager, the tty check would
-otherwise read false and strip it.
 
 ### Exec mode
 
@@ -269,7 +266,8 @@ sees them; a terminal gets box drawing):
   two levels, and `-T 1` is the flat listing.
 - `.git` and directories git ignores are shown but not entered, so
   `target/` and `node_modules/` stay one row. Outside a repository nothing
-  else is pruned. Symlinks are never followed.
+  else is pruned. Symlinks in
+  the tree are never followed.
 - A collapsed chain (`foo/bar/baz/`) is one row, ignored or not, and its
   entries follow it unless it is ignored.
 - The git column still sums up: a directory shows the most notable status
