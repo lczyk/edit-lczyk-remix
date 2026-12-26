@@ -173,9 +173,7 @@ atomic func poll():
         elif marker == Marker.MODIFIED:
             marker = Marker.NONE   # R12b; the buffer is untouched (R3b)
     else:
-        if disk == None:
-            marker = Marker.ERROR
-        elif disk != buf:
+        if disk != buf:                # gone counts: only a load can fail
             marker = Marker.MODIFIED   # R5
 
 # the command returns. fair: a command that never returns is outside
@@ -226,8 +224,6 @@ transition assertion TurningLiveOnPolls(before, after):   # R12b
 transition assertion TickRefreshesMarker(before, after):
     if after.last != Act.TICK or after.live or after.cmd:
         return True
-    if after.disk == None:
-        return after.marker == Marker.ERROR
     if after.disk != after.buf:
         return after.marker == Marker.MODIFIED
     return after.marker == before.marker

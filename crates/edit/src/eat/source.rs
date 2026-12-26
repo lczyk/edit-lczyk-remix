@@ -251,7 +251,13 @@ impl Source {
                 // gone is `None`, and stays `Unchanged` until it is back.
                 *stat = FileStat::from_path(path).ok();
                 let file = std::fs::File::open(&*path).map_err(|e| e.to_string())?;
-                let size_hint = file.metadata().ok().map(|m| m.len() as usize);
+                let meta = file.metadata().ok();
+                // One opens fine and only fails when read, which is too
+                // late for the reader to keep what it had.
+                if meta.as_ref().is_some_and(|m| m.is_dir()) {
+                    return Err(io::Error::from(io::ErrorKind::IsADirectory).to_string());
+                }
+                let size_hint = meta.map(|m| m.len() as usize);
                 Content::Reader { reader: Box::new(file), size_hint }
             }
             Kind::Stdin => {
@@ -337,6 +343,10 @@ mod tests {
         assert_eq!(source.probe(), Probe::Changed, "a vanished file is a change");
         assert!(source.load().is_err());
         assert_eq!(source.probe(), Probe::Unchanged, "and stays gone until it is back");
+        std::fs::create_dir(&path).unwrap();
+        assert_eq!(source.probe(), Probe::Changed);
+        assert!(source.load().is_err(), "a directory in its place is not read");
+        std::fs::remove_dir(&path).unwrap();
         std::fs::write(&path, "back\n").unwrap();
         assert_eq!(source.probe(), Probe::Changed);
         std::fs::remove_dir_all(&dir).unwrap();

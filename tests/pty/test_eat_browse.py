@@ -9,7 +9,20 @@ import os
 import re
 import tempfile
 
-from framework import BACKSPACE, DOWN, END, ENTER, ESC, HOME, UP, Edit, expect, pause, test
+from framework import (
+    BACKSPACE,
+    DOWN,
+    END,
+    ENTER,
+    ESC,
+    HOME,
+    RIGHT,
+    UP,
+    Edit,
+    expect,
+    pause,
+    test,
+)
 
 PAGE_DOWN = b"\x1b[6~"
 
@@ -68,7 +81,12 @@ def the_selected_row_is_shaded_in_colour():
             mark = ed.mark()
             ed.send(DOWN)
             moved = ed.buf[mark:]
-            expect(b"\x1b[48;" in moved, f"no background was painted: {moved!r}")
+
+            def background(name):
+                return re.findall(rb"\x1b\[(4[89]|4[0-7]|10[0-7])\b", moved.split(name)[0])[-1:]
+
+            expect(background(b"b.txt") == [b"48"], f"the selected row has no shade: {moved!r}")
+            expect(background(b"a.txt") != [b"48"], f"the row left is still shaded: {moved!r}")
             expect(_selected(ed) == [], "a colour listing has the colourless mark")
 
 
@@ -136,6 +154,27 @@ def rewrapping_keeps_the_selection_on_screen():
             _wait(ed, lambda: re.search(rb"08y+<", _frame(ed)), "row 08 is not selected")
             ed.send(b"w")
             _wait(ed, lambda: re.search(rb"08y+ *<", _frame(ed)), "wrapping hid the selection")
+
+
+@test
+def coming_back_keeps_the_columns_scrolled_to():
+    # The file is far narrower than the listing, so its width must not bound
+    # where the listing goes back to.
+    with tempfile.TemporaryDirectory() as d:
+        name = "".join("%03d" % i for i in range(40))
+        _tree(d, [name])
+        with open(os.path.join(d, name), "w") as f:
+            f.write("ab\n")
+        with _browse(d, ["-w", "300ms", "--wrap", "never"]) as ed:
+            _wait(ed, lambda: b"000001" in _frame(ed), "no listing")
+            for _ in range(5):
+                ed.send(RIGHT)
+            columns = re.findall(rb"\d{9,}", _frame(ed))
+            expect(columns and b"000001" not in columns[0], f"did not scroll right: {columns}")
+            ed.send(ENTER)
+            _wait(ed, lambda: b"ab" in _frame(ed), "the file did not open at its first column")
+            ed.send(ESC)
+            _wait(ed, lambda: re.findall(rb"\d{9,}", _frame(ed)) == columns, "columns lost")
 
 
 @test

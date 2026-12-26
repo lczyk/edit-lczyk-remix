@@ -308,7 +308,13 @@ impl Context<'_, '_> {
                 content.scroll_offset = content_prev.scroll_offset;
                 scroll_x_before = content_prev.scroll_offset.x;
                 content.scroll_offset_y_drag_start = content_prev.scroll_offset_y_drag_start;
-                content.scroll_offset_x_max = content_prev.scroll_offset_x_max;
+                // Another buffer in the same node has yet to be measured, and
+                // the old one's width is no bound on where it may scroll to.
+                content.scroll_offset_x_max = if ptr::eq(content.buffer, content_prev.buffer) {
+                    content_prev.scroll_offset_x_max
+                } else {
+                    CoordType::MAX
+                };
                 content.thumb_height = content_prev.thumb_height;
 
                 let mut text_width = node_prev.inner.width();

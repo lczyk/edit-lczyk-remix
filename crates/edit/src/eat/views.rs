@@ -123,6 +123,9 @@ struct View {
     /// The first load has yet to land; failing, it leaves nothing to show.
     first_pending: bool,
     next_poll: Instant,
+    /// The load in flight was started before another view covered this one,
+    /// so what it brings may be old and is no reason to put off a poll.
+    outdated_load: bool,
     header: String,
     /// The textarea's visual scroll offset: as last painted, plus the
     /// vertical scroll asked for since.
@@ -246,6 +249,7 @@ impl View {
             marker: Marker::None,
             first_pending: true,
             next_poll: Instant::now(),
+            outdated_load: false,
             header: String::new(),
             offset: Point::default(),
             body_h: 0,
@@ -443,7 +447,9 @@ impl View {
         // is in flight.
         if let Some(load) = self.source.poll() {
             self.land(load)?;
-            self.polled();
+            if !std::mem::take(&mut self.outdated_load) {
+                self.polled();
+            }
             touched = true;
         }
 
@@ -533,6 +539,14 @@ impl View {
         };
         let Some(rows) = rows else { return };
         let shown = (0..self.body_h).contains(&(rows.start - self.offset.y));
+        // Rewrapped, or in a lower window, the rows above the selected one
+        // can push it off.
+        let relaid = std::mem::replace(&mut self.laid_out, laid_out) != laid_out;
+        if relaid && (self.selection_shown || self.revealing) && !shown {
+            self.select(0);
+            ctx.needs_rerender();
+            return;
+        }
         if std::mem::take(&mut self.revealing) {
             crate::sanity_check!(
                 a_moved_selection_is_on_screen,
@@ -542,15 +556,7 @@ impl View {
                 self.body_h
             );
         }
-        // Rewrapped, or in a lower window, the rows above the selected one
-        // can push it off.
-        let relaid = std::mem::replace(&mut self.laid_out, laid_out) != laid_out;
-        if relaid && self.selection_shown && !shown {
-            self.select(0);
-            ctx.needs_rerender();
-        } else {
-            self.selection_shown = shown;
-        }
+        self.selection_shown = shown;
     }
 }
 
@@ -560,9 +566,16 @@ impl View {
 struct Stack {
     under: Vec<View>,
     top: View,
+    /// The view just gone back from. The previous frame's textarea still
+    /// refers to its buffer, so it is kept until the next one.
+    left: Option<View>,
 }
 
 impl Stack {
+    fn new(top: View) -> Stack {
+        Stack { under: Vec::new(), top, left: None }
+    }
+
     /// Open a listing's row over it, wrapped and live as the listing is.
     fn open(&mut self, path: &Path, opts: &Options) {
         let opts = Options { live: self.top.live, wrap: self.top.wrap, ..opts.clone() };
@@ -583,7 +596,8 @@ impl Stack {
     fn back(&mut self) -> bool {
         let Some(mut view) = self.under.pop() else { return false };
         view.show(self.top.offset.x);
-        self.top = view;
+        view.outdated_load = view.source.is_running();
+        self.left = Some(std::mem::replace(&mut self.top, view));
         true
     }
 
@@ -623,11 +637,11 @@ pub(crate) fn run(spec: SourceSpec, opts: &Options) -> io::Result<Outcome> {
         on_probe: Some(reflow_on_ambiguous_width(view.buf.clone())),
         ..Default::default()
     };
-    let mut views = Stack { under: Vec::new(), top: view };
+    let mut views = Stack::new(view);
     let mut outcome = Ok(Outcome::Quit);
     mount::mount(mount_opts, |ctx| -> ControlFlow<()> {
+        views.left = None;
         views.top.body_h = (ctx.size().height - 1).max(1);
-
         let mut switched = false;
 
         // Keys are the viewer's, translated to scroll requests here. None
@@ -895,11 +909,11 @@ mod tests {
 
         let opts = opts();
         let mut top = View::open(SourceSpec::Dir(dir.clone()), &opts).unwrap();
-        while top.first_pending {
-            top.tick().unwrap();
+        if top.first_pending {
+            top.reload(Duration::from_secs(5)).unwrap();
         }
         top.toggle_live();
-        let mut views = Stack { under: Vec::new(), top };
+        let mut views = Stack::new(top);
         assert_eq!(views.top.buf.borrow().marked_rows(), Some(0..1));
         assert!(!views.back(), "nothing under the first view");
 
