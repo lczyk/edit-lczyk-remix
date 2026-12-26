@@ -281,10 +281,11 @@ again every interval and reloaded when it differs.
 
 ### Browsing
 
-A listing in the viewer (`-w`, with or without `-T`) has one row selected. It
-is shaded, or marked with a `<` on its right edge without colour. The arrows,
-paging keys, `Home` and `End` move it, and the listing scrolls to keep it on
-screen. The mouse wheel scrolls without moving it.
+A listing in the viewer (`-w`, with or without `-T`) has one row selected,
+unless it is empty. It is shaded, or marked with a `<` on its right edge
+without colour. `Up`, `Down`, the paging keys, `Home` and `End` move it, and
+the listing scrolls to keep it on screen. The mouse wheel scrolls without
+moving it.
 
 - `Enter` opens the row as a view of its own over the listing: a file, or
   another listing for a directory. It starts out wrapped and live as the
