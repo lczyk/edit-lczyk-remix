@@ -295,8 +295,8 @@ the listing scrolls to keep it on screen. The mouse wheel scrolls without
 moving it, and scrolls sideways when wrap is off.
 
 - `Right` opens the selected directory in place, its entries listed under it as
-  in a [tree](#trees), one level at a time. On one that is open it steps to the
-  first entry. `Left` closes it, and on any other row it steps to the directory
+  in a [tree](#trees). Directories in it are closed, unless they were left open or
+  `-T` has them open. On one that is open it steps to the first entry. `Left` closes it, and on any other row it steps to the directory
   the row is listed under. `-T` is only what is open to begin with: nothing
   without it, everything with it, two levels with `-T 2`.
 - `Right` also opens `.git` and ignored directories, which `-T` leaves closed. A
