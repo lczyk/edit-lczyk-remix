@@ -118,8 +118,10 @@ def a_static_command_view_does_not_poll():
                   cols=100, rows=8) as ed:
             # the file poll's marker is 2s in; a command has no cheap probe
             # and must not run or claim a change on its own.
+            _write(path, _numbered(5, "v2"))
             pause(2.6)
             ed.drain(0.2)
+            expect(b"v2" not in ed.screen(), "a static command view ran again")
             expect(b"M" not in statuses(ed.plain), "a static command view raised the marker")
             expect(statuses(ed.screen())[-1:] == [b" "], "a static command view has a status")
             ed.send(b"q")
