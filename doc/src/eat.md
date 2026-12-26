@@ -166,7 +166,7 @@ line: `*` a load is running, `E` the last load failed (its note leads the
 header), `M` modified on disk, a space nothing to say:
 
 ```
-src/main.rs @ 12:34:56 M  q quit  R live 1s [ ]  w wrap [x]  r reload  e edit
+src/main.rs @ 12:34:56 M  q quit  R live 1s [ ]  e edit  r reload  w wrap [x]
 ```
 
 The reload states -- when the buffer moves, what the marker says, where the
@@ -272,9 +272,9 @@ there is no row above it for them to hang off:
 - Bare `-T` goes all the way down; `-T 2` (or `-T2`, `--tree=2`) stops after
   two levels, and `-T 1` is the flat listing.
 - `.git` and directories git ignores are shown but not entered, so
-  `target/` and `node_modules/` stay one row. Outside a repository nothing
-  else is pruned. Symlinks in
-  the tree are never followed.
+  `target/` and `node_modules/` stay one row. Outside a repository, or listing
+  an ignored directory itself, only `.git` is. Symlinks in the tree are never
+  followed.
 - A collapsed chain (`foo/bar/baz/`) is one row, ignored or not, and its
   entries follow it unless it is ignored.
 - The git column still sums up: a directory shows the most notable status
