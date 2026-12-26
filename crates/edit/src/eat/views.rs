@@ -327,8 +327,10 @@ impl View {
                 && before.start < self.offset.y + self.body_h
                 && before.end > self.offset.y
             {
-                self.offset.y += now.start - before.start;
-                b.request_scroll_delta_y(now.start - before.start);
+                // It can be shorter than what was scrolled off it.
+                let top = (self.offset.y + now.start - before.start).min(now.end - 1);
+                b.request_scroll_delta_y(top - self.offset.y);
+                self.offset.y = top;
             }
         }
         Ok(())
@@ -422,15 +424,17 @@ impl View {
     /// it yet.
     fn folding(&self) -> bool {
         self.rows.as_ref().and_then(Rows::selected).is_some_and(|node| {
-            self.source.folded(&node.path).is_some_and(|open| node.open != Some(open))
+            self.source.folded(node).is_some_and(|open| node.open != Some(open))
         })
     }
 
     fn fold(&mut self, node: &Node, open: bool) {
-        let started = self.source.fold(node.dirs(), open);
+        let started = self.source.fold(node, open);
+        // Waited for once, not by every press of a held key.
+        let grace = if started == Ok(false) { Duration::ZERO } else { LISTING_GRACE };
         // There are rows, so the first load has landed and a failure is a
         // note.
-        let _ = self.settle(started, LISTING_GRACE);
+        let _ = self.settle(started.map(|_| ()), grace);
         self.select(0);
         self.refresh_header();
     }
@@ -1140,11 +1144,11 @@ mod tests {
         // the other way before the rows are there to go by.
         let node = view.rows.as_ref().unwrap().nodes[0].clone();
         view.select(CoordType::MIN);
-        view.source.fold(node.dirs(), true).unwrap();
+        view.source.fold(&node, true).unwrap();
         view.collapse();
         assert_eq!(at(&view), ("a/b".to_string(), 3));
         view.expand();
-        view.source.fold(node.dirs(), false).unwrap();
+        view.source.fold(&node, false).unwrap();
         view.expand();
         assert_eq!(at(&view), ("a/b".to_string(), 5));
         view.collapse();
@@ -1155,6 +1159,14 @@ mod tests {
         std::fs::write(dir.join("a/new"), "").unwrap();
         view.reload(Duration::from_secs(5)).unwrap();
         assert_eq!(at(&view), ("a/b".to_string(), 7));
+
+        // and closed as a whole when it is whole again, with nothing in flight.
+        let a = Node { path: dir.join("a"), ..Node::default() };
+        view.source.fold(&a, false).unwrap();
+        std::fs::remove_file(dir.join("a/new")).unwrap();
+        view.reload(Duration::from_secs(5)).unwrap();
+        view.reload(Duration::from_secs(5)).unwrap();
+        assert_eq!((at(&view), view.folding()), (("a/b".to_string(), 3), false));
 
         std::fs::remove_dir_all(dir.join("empty")).unwrap();
         view.select(CoordType::MAX);

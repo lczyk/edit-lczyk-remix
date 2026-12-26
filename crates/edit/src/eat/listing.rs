@@ -66,6 +66,14 @@ impl Node {
 /// Directories opened (`true`) or closed by hand, whatever the depth says.
 pub(crate) type Folds = HashMap<PathBuf, bool>;
 
+/// Whether the row of `dirs`, the last one of its chain first, was opened or
+/// closed. One closed as a row of its own stays so when it joins a chain.
+pub(crate) fn folded<'a>(folds: &Folds, dirs: impl Iterator<Item = &'a Path>) -> Option<bool> {
+    let mut dirs = dirs.map(|dir| folds.get(dir).copied());
+    let last = dirs.next()?;
+    if dirs.any(|open| open == Some(false)) { Some(false) } else { last }
+}
+
 /// What `git status` had to say about the listed directory.
 pub(crate) type GitStatus = Vec<([u8; 2], String)>;
 
@@ -350,11 +358,7 @@ impl Walk<'_> {
                 && e.name != ".git"
                 && !self.ignored.iter().any(|ign| covers(ign, &sub_parent));
             if e.is_real_dir() {
-                // One closed as a row of its own stays so when it joins a chain.
-                let mut dirs = sub.ancestors().take(e.chain.len() + 1);
-                let closed = dirs.any(|dir| self.folds.get(dir) == Some(&false));
-                let open = self.folds.get(&sub).copied().unwrap_or(by_depth);
-                e.open = Some(open && !closed);
+                e.open = Some(folded(self.folds, e.node().dirs()).unwrap_or(by_depth));
             }
             let open = e.open == Some(true);
             self.out.push(e);
@@ -884,6 +888,8 @@ mod tests {
             assert!(ok.unwrap().success(), "git {args:?}");
         };
         git(&["init", "-q"]);
+        // which has git name the ignored files rather than their directory.
+        git(&["config", "status.showUntrackedFiles", "all"]);
         fs::write(dir.join(".gitignore"), "target/\n").unwrap();
         fs::create_dir(dir.join("target")).unwrap();
         fs::write(dir.join("target/out.o"), "").unwrap();

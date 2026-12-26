@@ -20,7 +20,7 @@ use std::time::Duration;
 use crate::watch::FileStat;
 
 use super::exec;
-use super::listing::{self, Folds, GitStatus, Row};
+use super::listing::{self, Folds, GitStatus, Node, Row};
 use super::route::SourceSpec;
 
 /// A source, with whatever state its kind keeps between loads.
@@ -223,34 +223,34 @@ impl Source {
         }
     }
 
-    /// Begin a load of a listing with `dirs` opened or closed, in place of
-    /// one in flight unless that has them so already. It goes by the git
-    /// status of the last load: asking git takes most of a listing's time,
-    /// and this one is waited for. Other kinds have nothing to open.
-    pub(crate) fn fold<'a>(
-        &mut self,
-        dirs: impl Iterator<Item = &'a Path>,
-        open: bool,
-    ) -> Result<(), String> {
-        let Kind::Dir { path, opts, folds, git, run, .. } = &mut self.kind else { return Ok(()) };
+    /// Begin a load of a listing with the row of `node` opened or closed, in
+    /// place of one in flight. False if that one has it so already. It goes
+    /// by the git status of the last load: asking git takes most of a
+    /// listing's time, and this one is waited for. Other kinds have nothing
+    /// to open.
+    pub(crate) fn fold(&mut self, node: &Node, open: bool) -> Result<bool, String> {
+        let Kind::Dir { path, opts, folds, git, run, .. } = &mut self.kind else {
+            return Ok(false);
+        };
         let mut changed = false;
-        for dir in dirs {
+        for dir in node.dirs() {
             changed |= folds.insert(dir.to_path_buf(), open) != Some(open);
         }
-        if changed || run.is_none() {
+        let starts = changed || run.is_none();
+        if starts {
             let (path, opts, folds, git) = (path.clone(), *opts, folds.clone(), git.clone());
             *run = Some(on_thread(move || {
                 let rows = listing::render(&path, opts, &folds, git.as_deref())?;
                 Ok((rows, git))
             })?);
         }
-        Ok(())
+        Ok(starts)
     }
 
-    /// Whether `dir` was opened or closed, if it was.
-    pub(crate) fn folded(&self, dir: &Path) -> Option<bool> {
+    /// Whether the row of `node` was opened or closed, if it was.
+    pub(crate) fn folded(&self, node: &Node) -> Option<bool> {
         match &self.kind {
-            Kind::Dir { folds, .. } => folds.get(dir).copied(),
+            Kind::Dir { folds, .. } => listing::folded(folds, node.dirs()),
             _ => None,
         }
     }
@@ -528,8 +528,9 @@ mod tests {
         std::fs::rename(dir.join(".git"), dir.join("gone")).unwrap();
         // one in flight without the fold gives way to one with it.
         source.start().unwrap();
-        let sub = dir.join("sub");
-        source.fold([&*sub].into_iter(), true).unwrap();
+        let sub = Node { path: dir.join("sub"), ..Node::default() };
+        assert!(source.fold(&sub, true).unwrap());
+        assert!(!source.fold(&sub, true).unwrap(), "started over for the same");
         let rows = texts(&mut source);
         assert_eq!(
             rows,
