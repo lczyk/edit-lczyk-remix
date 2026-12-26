@@ -10,7 +10,9 @@
 //!
 //! With a depth ([`Opts::depth`]) the listing is a tree: each directory's
 //! entries follow it, hung off branch glyphs in the name column,
-//! `.git` and git-ignored directories shown but not entered.
+//! `.git` and git-ignored directories shown but not entered. The depth is
+//! only where it starts: [`Folds`] are the directories the reader has
+//! opened or closed since.
 //!
 //! A row is text plus the spans to colour it ([`Row`]); the sink decides
 //! whether that becomes sgr ([`Row::ansi`]) or framebuffer attributes.
@@ -35,12 +37,37 @@ use crate::hash::hash_str;
 /// and non-overlapping, and the entry it stands for.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Row {
-    /// Where the entry is; for a collapsed chain, its last directory. The
-    /// text can't be read back into it: names are escaped there.
-    pub(crate) path: PathBuf,
+    pub(crate) node: Node,
     pub(crate) text: String,
     pub(crate) spans: Vec<Span>,
 }
+
+/// The entry a row stands for, and its place in the tree.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub(crate) struct Node {
+    /// Where the entry is; for a collapsed chain, its last directory. The
+    /// text can't be read back into it: names are escaped there.
+    pub(crate) path: PathBuf,
+    /// How many rows it is nested under.
+    pub(crate) depth: usize,
+    /// For a directory that can be entered, whether it was.
+    pub(crate) open: Option<bool>,
+    /// How many directories above `path` are on the same row.
+    pub(crate) chain: usize,
+}
+
+impl Node {
+    /// Every directory on the row, the last one first.
+    pub(crate) fn dirs(&self) -> impl Iterator<Item = &Path> {
+        self.path.ancestors().take(self.chain + 1)
+    }
+}
+
+/// Directories opened (`true`) or closed by hand, whatever the depth says.
+pub(crate) type Folds = HashMap<PathBuf, bool>;
+
+/// What `git status` had to say about the listed directory.
+pub(crate) type GitStatus = Vec<([u8; 2], String)>;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Span {
@@ -65,7 +92,8 @@ pub(crate) struct Opts {
     /// Names only: no size, no git column.
     pub(crate) plain: bool,
     /// `Some(n)`: a tree `n` levels deep (`usize::MAX` for all of them);
-    /// `None`: the flat listing of the directory itself.
+    /// `None`: the flat listing of the directory itself. [`Folds`] go
+    /// over either.
     pub(crate) depth: Option<usize>,
     /// Ascii branch glyphs, as the gutter does without colour.
     pub(crate) ascii: bool,
@@ -95,8 +123,8 @@ impl Style {
 }
 
 impl Row {
-    fn plain(path: PathBuf, text: String) -> Row {
-        Row { path, text, spans: Vec::new() }
+    fn plain(node: Node, text: String) -> Row {
+        Row { node, text, spans: Vec::new() }
     }
 
     fn push(&mut self, text: &str, style: Option<Style>) {
@@ -157,9 +185,20 @@ struct Entry {
     /// Tree position: for this entry and each ancestor below the top level,
     /// whether it is the last of its siblings (which draws the branch).
     last: Vec<bool>,
+    /// [`Node::open`], set by the walk.
+    open: Option<bool>,
 }
 
 impl Entry {
+    fn node(&self) -> Node {
+        Node {
+            path: self.path.clone(),
+            depth: self.last.len(),
+            open: self.open,
+            chain: self.chain.len(),
+        }
+    }
+
     /// A real directory, not a link to one: gets the trailing `/`.
     fn is_real_dir(&self) -> bool {
         self.is_dir && self.link_target.is_none()
@@ -219,41 +258,50 @@ impl Entry {
     }
 }
 
-/// Render the listing of `dir`, one row per entry.
-pub(crate) fn render(dir: &Path, opts: Opts) -> io::Result<Vec<Row>> {
-    // The status covers the whole subtree, so it is fetched once and also
-    // tells the walk which directories not to enter. A flat plain listing
-    // has no use for either.
+/// The git status of the whole subtree, which fills the git column and
+/// tells the walk which directories not to enter. A flat plain listing has
+/// no use for either. `None` outside a repository, too.
+pub(crate) fn status(dir: &Path, opts: Opts) -> Option<GitStatus> {
     let enters = opts.depth.is_some_and(|d| d > 1);
-    let git = if opts.plain && !enters { None } else { gutter::git::dir_status(dir).ok() };
+    if opts.plain && !enters { None } else { gutter::git::dir_status(dir).ok() }
+}
+
+/// Render the listing of `dir`, one row per entry.
+pub(crate) fn render(
+    dir: &Path,
+    opts: Opts,
+    folds: &Folds,
+    git: Option<&GitStatus>,
+) -> io::Result<Vec<Row>> {
     let ignored: Vec<&str> = git
-        .iter()
+        .into_iter()
         .flatten()
         .filter(|(xy, _)| xy == b"!!")
         .map(|(_, rel)| rel.trim_end_matches('/'))
         .collect();
 
     let mut entries = Vec::new();
-    walk(dir, "", &mut Vec::new(), opts.depth.unwrap_or(1), &ignored, &mut entries)?;
+    let mut walk = Walk { ignored: &ignored, folds, last: Vec::new(), out: &mut entries };
+    walk.enter(dir, "", opts.depth.unwrap_or(1))?;
 
     if opts.plain {
         return Ok(entries
             .iter()
-            .map(|e| Row::plain(e.path.clone(), e.branches(opts.ascii) + &e.shown_name()))
+            .map(|e| Row::plain(e.node(), e.branches(opts.ascii) + &e.shown_name()))
             .collect());
     }
 
     let git = git.map(|status| {
         let paths: Vec<(String, String)> =
             entries.iter().map(|e| (e.anchor(), e.rel_path())).collect();
-        git_columns(&paths, &status)
+        git_columns(&paths, status)
     });
 
     let rows = entries
         .iter()
         .enumerate()
         .map(|(i, e)| {
-            let mut row = Row::plain(e.path.clone(), String::new());
+            let mut row = Row::plain(e.node(), String::new());
             if e.is_dir || e.link_target.is_some() {
                 row.push("   -", Some(DIM));
             } else {
@@ -274,42 +322,50 @@ pub(crate) fn render(dir: &Path, opts: Opts) -> io::Result<Vec<Row>> {
     Ok(rows)
 }
 
-/// The entries of `dir` (at `parent` below the listed directory), sorted,
-/// each followed by its own entries while `levels` allows. `last` is the
-/// tree position being built, empty at the top level.
-fn walk(
-    dir: &Path,
-    parent: &str,
-    last: &mut Vec<bool>,
-    levels: usize,
-    ignored: &[&str],
-    out: &mut Vec<Entry>,
-) -> io::Result<()> {
-    let mut entries = read_entries(dir)?;
-    sort_entries(&mut entries);
-    let count = entries.len();
-    for (i, mut e) in entries.into_iter().enumerate() {
-        e.parent = parent.to_string();
-        let nested = !parent.is_empty();
-        if nested {
-            last.push(i + 1 == count);
-            e.last = last.clone();
+struct Walk<'a> {
+    ignored: &'a [&'a str],
+    folds: &'a Folds,
+    /// The tree position being built, empty at the top level.
+    last: Vec<bool>,
+    out: &'a mut Vec<Entry>,
+}
+
+impl Walk<'_> {
+    /// The entries of `dir` (at `parent` below the listed directory),
+    /// sorted, each followed by its own entries while `levels` allows or
+    /// where the folds say so.
+    fn enter(&mut self, dir: &Path, parent: &str, levels: usize) -> io::Result<()> {
+        let mut entries = read_entries(dir)?;
+        sort_entries(&mut entries);
+        let count = entries.len();
+        for (i, mut e) in entries.into_iter().enumerate() {
+            e.parent = parent.to_string();
+            let nested = !parent.is_empty();
+            if nested {
+                self.last.push(i + 1 == count);
+                e.last = self.last.clone();
+            }
+            let (sub, sub_parent) = (e.path.clone(), e.rel_path());
+            let by_depth = levels > 1
+                && e.name != ".git"
+                && !self.ignored.iter().any(|ign| covers(ign, &sub_parent));
+            if e.is_real_dir() {
+                e.open = Some(self.folds.get(&sub).copied().unwrap_or(by_depth));
+            }
+            let open = e.open == Some(true);
+            self.out.push(e);
+            if open {
+                // Opened by hand where the depth would not have, it shows
+                // one level. An unreadable subdirectory ends its branch,
+                // not the listing.
+                let _ = self.enter(&sub, &sub_parent, if by_depth { levels - 1 } else { 1 });
+            }
+            if nested {
+                self.last.pop();
+            }
         }
-        let enter = levels > 1 && e.is_real_dir() && e.name != ".git" && {
-            let rel = e.rel_path();
-            !ignored.iter().any(|ign| covers(ign, &rel))
-        };
-        let (sub, sub_parent) = (e.path.clone(), e.rel_path());
-        out.push(e);
-        if enter {
-            // An unreadable subdirectory ends its branch, not the listing.
-            let _ = walk(&sub, &sub_parent, last, levels - 1, ignored, out);
-        }
-        if nested {
-            last.pop();
-        }
+        Ok(())
     }
-    Ok(())
 }
 
 fn read_entries(dir: &Path) -> io::Result<Vec<Entry>> {
@@ -347,6 +403,7 @@ fn read_entry(dirent: io::Result<fs::DirEntry>) -> io::Result<Entry> {
         chain,
         parent: String::new(),
         last: Vec::new(),
+        open: None,
     })
 }
 
@@ -627,7 +684,7 @@ mod tests {
         assert_eq!(Style::color(Ansi16::Red).sgr(), "\x1b[31m");
         assert_eq!(Style::color(Ansi16::BrightCyan).sgr(), "\x1b[96m");
         assert_eq!(Style::default().sgr(), "");
-        let mut row = Row::plain(PathBuf::new(), String::new());
+        let mut row = Row::plain(Node::default(), String::new());
         row.push("   -", Some(DIM));
         row.push(" ", None);
         row.push("src/", Some(DIR));
@@ -645,6 +702,11 @@ mod tests {
         assert_eq!(pinned[1].range, 5..9);
         assert_eq!(pinned[1].color, Some(crate::framebuffer::IndexedColor::Blue));
         assert_eq!(pinned[1].attr, Attributes::Bold);
+    }
+
+    /// Listed from scratch, with nothing opened or closed by hand.
+    fn render(dir: &Path, opts: Opts) -> io::Result<Vec<Row>> {
+        super::render(dir, opts, &Folds::new(), status(dir, opts).as_ref())
     }
 
     fn texts(dir: &Path, plain: bool) -> Vec<String> {
@@ -831,6 +893,72 @@ mod tests {
     }
 
     #[test]
+    fn folds_open_and_close_directories_over_what_the_depth_does() {
+        let dir = scratch_dir("folds");
+        for sub in ["src/inner/deep", "one/two", ".git/objects/00", "out/obj/x"] {
+            fs::create_dir_all(dir.join(sub)).unwrap();
+            fs::write(dir.join(sub).join("f"), "").unwrap();
+        }
+        for file in ["src/lib.rs", "src/inner/mod.rs", ".git/HEAD", "out/log"] {
+            fs::write(dir.join(file), "").unwrap();
+        }
+        std::os::unix::fs::symlink("src", dir.join("to-src")).unwrap();
+        let ignored = vec![(*b"!!", "out/".to_string())];
+        let list = |depth, folds: &[(&str, bool)]| {
+            let folds = folds.iter().map(|(p, open)| (dir.join(p), *open)).collect();
+            let opts = Opts { plain: true, depth, ascii: true };
+            super::render(&dir, opts, &folds, Some(&ignored)).unwrap()
+        };
+        let texts =
+            |rows: &[Row]| rows.iter().map(|r| r.text.trim_end().to_string()).collect::<Vec<_>>();
+
+        // opened by hand a directory shows one level, also where the depth
+        // would go all the way.
+        let flat = list(None, &[("src", true)]);
+        assert_eq!(
+            texts(&flat),
+            [".git/", "one/two/", "out/", "src/", "|-- inner/", "`-- lib.rs", "to-src -> src"]
+                .map(|t| t.split(" ->").next().unwrap())
+        );
+        let open: Vec<_> = flat.iter().map(|r| (r.node.depth, r.node.open)).collect();
+        assert_eq!(
+            open,
+            [
+                (0, Some(false)),
+                (0, Some(false)),
+                (0, Some(false)),
+                (0, Some(true)),
+                (1, Some(false)),
+                (1, None),
+                (0, None)
+            ]
+        );
+        let all = Some(usize::MAX);
+        let by_hand = [("src", false), ("one/two", false), (".git", true), ("out", true)];
+        assert_eq!(
+            texts(&list(all, &by_hand)),
+            [
+                ".git/",
+                "|-- objects/00/",
+                "`-- HEAD",
+                "one/two/",
+                "out/",
+                "|-- obj/x/",
+                "`-- log",
+                "src/",
+                "to-src"
+            ]
+        );
+        // one closed inside another stays so when the outer one is open.
+        let inner = texts(&list(all, &[("src/inner", false), ("one/two", false)]));
+        assert_eq!(inner[3..6], ["src/", "|-- inner/", "`-- lib.rs"]);
+
+        let chain: Vec<_> = flat[1].node.dirs().collect();
+        assert_eq!(chain, [dir.join("one/two"), dir.join("one")]);
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
     fn a_nested_change_is_charged_to_the_row_and_every_directory_above_it() {
         let st =
             vec![(*b" M", "src/inner/deep.rs".to_string()), (*b"??", "docs/new.md".to_string())];
@@ -871,7 +999,7 @@ mod tests {
         fs::write(dir.join("f.txt"), "").unwrap();
         assert_eq!(texts(&dir, true), ["a/b/c/d/e/", "foo/bar/baz/", "f.txt"]);
         let rows = render(&dir, Opts { plain: true, depth: Some(9), ascii: true }).unwrap();
-        let paths: Vec<_> = rows.iter().map(|r| r.path.strip_prefix(&dir).unwrap()).collect();
+        let paths: Vec<_> = rows.iter().map(|r| r.node.path.strip_prefix(&dir).unwrap()).collect();
         let want = ["a/b/c/d/e", "foo/bar/baz", "foo/bar/baz/x.rs", "foo/bar/baz/y.rs", "f.txt"];
         assert_eq!(paths, want.map(Path::new));
         assert_eq!(texts(&dir, false), ["   - a/b/c/d/e/", "   - foo/bar/baz/", "   0 f.txt"]);

@@ -13,13 +13,14 @@
 use std::io::{self, BufRead as _, BufReader, Read};
 use std::path::{Path, PathBuf};
 use std::process::ExitStatus;
+use std::sync::Arc;
 use std::thread::JoinHandle;
 use std::time::Duration;
 
 use crate::watch::FileStat;
 
 use super::exec;
-use super::listing::{self, Row};
+use super::listing::{self, Folds, GitStatus, Row};
 use super::route::SourceSpec;
 
 /// A source, with whatever state its kind keeps between loads.
@@ -46,11 +47,16 @@ enum Kind {
     Dir {
         path: PathBuf,
         opts: listing::Opts,
-        /// The previous listing, so the same rows again are `Unchanged`.
+        folds: Folds,
+        /// The previous listing, so the same rows again are `Unchanged`,
+        /// and the git status it was made with.
         last: Option<Vec<Row>>,
-        run: Option<JoinHandle<io::Result<Vec<Row>>>>,
+        git: Option<Arc<GitStatus>>,
+        run: Option<JoinHandle<io::Result<Listing>>>,
     },
 }
+
+type Listing = (Vec<Row>, Option<Arc<GitStatus>>);
 
 /// What a load produced.
 pub(crate) enum Load {
@@ -124,7 +130,14 @@ impl Source {
             SourceSpec::File(path) => Kind::File { path, stat: None },
             SourceSpec::Stdin => Kind::Stdin,
             SourceSpec::Command(argv) => Kind::Command { argv, last: None, run: None },
-            SourceSpec::Dir(path) => Kind::Dir { path, opts: listing, last: None, run: None },
+            SourceSpec::Dir(path) => Kind::Dir {
+                path,
+                opts: listing,
+                folds: Folds::new(),
+                last: None,
+                git: None,
+                run: None,
+            },
         };
         Source { kind, ready: None }
     }
@@ -192,12 +205,14 @@ impl Source {
                 }
                 Ok(())
             }
-            Kind::Dir { path, opts, run, .. } => {
+            Kind::Dir { path, opts, folds, run, .. } => {
                 if run.is_none() {
-                    let (path, opts) = (path.clone(), *opts);
-                    let thread = std::thread::Builder::new();
-                    let started = thread.spawn(move || listing::render(&path, opts));
-                    *run = Some(started.map_err(|e| e.to_string())?);
+                    let (path, opts, folds) = (path.clone(), *opts, folds.clone());
+                    *run = Some(on_thread(move || {
+                        let git = listing::status(&path, opts).map(Arc::new);
+                        let rows = listing::render(&path, opts, &folds, git.as_deref())?;
+                        Ok((rows, git))
+                    })?);
                 }
                 Ok(())
             }
@@ -206,6 +221,30 @@ impl Source {
                 Ok(())
             }
         }
+    }
+
+    /// Begin a load of a listing with `dirs` opened or closed, in place of
+    /// one in flight unless that has them so already. It goes by the git
+    /// status of the last load: asking git takes most of a listing's time,
+    /// and this one is waited for. Other kinds have nothing to open.
+    pub(crate) fn fold<'a>(
+        &mut self,
+        dirs: impl Iterator<Item = &'a Path>,
+        open: bool,
+    ) -> Result<(), String> {
+        let Kind::Dir { path, opts, folds, git, run, .. } = &mut self.kind else { return Ok(()) };
+        let mut changed = false;
+        for dir in dirs {
+            changed |= folds.insert(dir.to_path_buf(), open) != Some(open);
+        }
+        if changed || run.is_none() {
+            let (path, opts, folds, git) = (path.clone(), *opts, folds.clone(), git.clone());
+            *run = Some(on_thread(move || {
+                let rows = listing::render(&path, opts, &folds, git.as_deref())?;
+                Ok((rows, git))
+            })?);
+        }
+        Ok(())
     }
 
     /// Have the next poll load again: a file's stat is dropped, and a
@@ -230,10 +269,13 @@ impl Source {
                 *run = None;
                 Some(out.map(|out| finish_command(out, last)))
             }
-            Kind::Dir { run, last, .. } => {
-                let rows = run.take_if(|run| run.is_finished())?.join();
-                let rows = rows.unwrap_or_else(|_| Err(io::Error::other("the listing failed")));
-                Some(rows.map(|rows| finish_listing(rows, last)).map_err(|e| e.to_string()))
+            Kind::Dir { run, last, git, .. } => {
+                let landed = run.take_if(|run| run.is_finished())?.join();
+                let landed = landed.unwrap_or_else(|_| Err(io::Error::other("the listing failed")));
+                Some(landed.map_err(|e| e.to_string()).map(|(rows, status)| {
+                    *git = status;
+                    finish_listing(rows, last)
+                }))
             }
             _ => self.ready.take(),
         }
@@ -278,14 +320,21 @@ impl Source {
             Kind::Stdin => {
                 Content::Reader { reader: Box::new(io::stdin().lock()), size_hint: None }
             }
-            Kind::Dir { path, opts, last, .. } => {
-                let rows = listing::render(path, *opts).map_err(|e| e.to_string())?;
-                return Ok(finish_listing(rows, last));
+            Kind::Dir { path, opts, folds, last, .. } => {
+                let git = listing::status(path, *opts);
+                let rows = listing::render(path, *opts, folds, git.as_ref());
+                return Ok(finish_listing(rows.map_err(|e| e.to_string())?, last));
             }
             Kind::Command { .. } => unreachable!("a command is loaded through its run"),
         };
         Ok(Load::New(Snapshot { content, failure: None }))
     }
+}
+
+fn on_thread(
+    list: impl FnOnce() -> io::Result<Listing> + Send + 'static,
+) -> Result<JoinHandle<io::Result<Listing>>, String> {
+    std::thread::Builder::new().spawn(list).map_err(|e| e.to_string())
 }
 
 /// A listing into a load, `Unchanged` when it has the same rows as last
@@ -447,6 +496,44 @@ mod tests {
         assert!(command(&["/nonexistent/eat-test-program"]).load().is_err());
         assert!(command(&["/nonexistent/eat-test-program"]).start().is_err());
         assert!(command(&[]).load().is_err());
+    }
+
+    #[test]
+    fn a_fold_goes_by_the_git_status_of_the_last_load() {
+        let dir = std::env::temp_dir().join(format!("eat-source-fold-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("sub")).unwrap();
+        std::fs::write(dir.join("sub/new.rs"), "").unwrap();
+        let init =
+            std::process::Command::new("git").arg("-C").arg(&dir).args(["init", "-q"]).status();
+        assert!(init.unwrap().success());
+        let mut source = Source::new(SourceSpec::Dir(dir.clone()), listing::Opts::default());
+        let grace = Duration::from_secs(5);
+        let texts = |source: &mut Source| match source.wait_up_to(grace) {
+            Some(Ok(Load::New(snap))) => snap.content.lines().unwrap(),
+            _ => panic!("a new listing lands within 5s"),
+        };
+        source.start().unwrap();
+        assert_eq!(texts(&mut source), ["   - -- .git/", "   - -N sub/"]);
+
+        // asked again git would find no repository, and no column.
+        std::fs::rename(dir.join(".git"), dir.join("gone")).unwrap();
+        // one in flight without the fold gives way to one with it.
+        source.start().unwrap();
+        let sub = dir.join("sub");
+        source.fold([&*sub].into_iter(), true).unwrap();
+        let rows = texts(&mut source);
+        assert_eq!(
+            rows,
+            ["   - -- gone/", "   - -N sub/", "   0 -N \u{2514}\u{2500}\u{2500} new.rs"]
+        );
+        // and later loads keep it.
+        source.start().unwrap();
+        assert_eq!(
+            texts(&mut source),
+            ["   - gone/", "   - sub/", "   0 \u{2514}\u{2500}\u{2500} new.rs"]
+        );
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]

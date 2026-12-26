@@ -16,6 +16,7 @@ from framework import (
     ENTER,
     ESC,
     HOME,
+    LEFT,
     RIGHT,
     UP,
     Edit,
@@ -25,6 +26,7 @@ from framework import (
 )
 
 PAGE_DOWN = b"\x1b[6~"
+WHEEL_RIGHT = b"\x1b[<67;5;5M"
 
 
 def _tree(d, files):
@@ -70,6 +72,61 @@ def the_arrows_move_one_selected_row():
                               (HOME, "a.txt"), (END, "c.txt")]:
                 ed.send(key)
                 expect(_selected(ed) == [want], f"{key!r}: {_selected(ed)}, want {want}")
+
+
+@test
+def right_and_left_open_and_close_a_directory_in_place():
+    with tempfile.TemporaryDirectory() as d:
+        _tree(d, ["sub/deep/a.txt", "sub/b.txt", "z.txt"])
+        with _browse(d) as ed:
+            _wait(ed, lambda: _selected(ed) == ["sub/"], "no listing")
+            for key, want, shown in [
+                (LEFT, "sub/", 0),
+                (RIGHT, "sub/", 2),
+                (RIGHT, "deep/", 2),
+                (RIGHT, "deep/", 3),
+                (RIGHT, "a.txt", 3),
+                (LEFT, "deep/", 3),
+                (LEFT, "deep/", 2),
+                (LEFT, "sub/", 2),
+                (LEFT, "sub/", 0),
+            ]:
+                ed.send(key)
+                _wait(ed, lambda: _selected(ed) == [want], f"{key!r} did not get to {want}")
+                rows = len(re.findall(rb"\|-- |`-- ", _frame(ed)))
+                expect(rows == shown, f"{key!r} at {want}: {rows} rows below, want {shown}")
+
+
+@test
+def an_open_directory_is_still_open_after_a_reload_and_on_the_way_back():
+    with tempfile.TemporaryDirectory() as d:
+        _tree(d, ["sub/a.txt", "z.txt"])
+        with _browse(d) as ed:
+            _wait(ed, lambda: _selected(ed) == ["sub/"], "no listing")
+            ed.send(RIGHT)
+            ed.send(DOWN)
+            _wait(ed, lambda: _selected(ed) == ["a.txt"], "not opened")
+            _tree(d, ["sub/b.txt"])
+            _wait(ed, lambda: b"b.txt" in _frame(ed), "the new file is not listed")
+            ed.send(ENTER)
+            _wait(ed, lambda: b"a.txt line 0" in _frame(ed), "the file did not open")
+            _tree(d, ["sub/c.txt"])
+            ed.send(ESC)
+            _wait(ed, lambda: _selected(ed) == ["a.txt"] and b"c.txt" in _frame(ed),
+                  "closed on the way back")
+
+
+@test
+def closing_a_directory_scrolled_away_shows_its_row():
+    with tempfile.TemporaryDirectory() as d:
+        _tree(d, ["sub/f%02d.txt" % i for i in range(40)] + ["z.txt"])
+        with _browse(d, ["-w", "300ms", "-T"], rows=8) as ed:
+            _wait(ed, lambda: _selected(ed) == ["sub/"], "no listing")
+            for _ in range(6):
+                ed.send(b"\x1b[<65;5;5M")
+            _wait(ed, lambda: _selected(ed) == [], "the wheel did not scroll")
+            ed.send(LEFT)
+            _wait(ed, lambda: _selected(ed) == ["sub/"] and b"z.txt" in _frame(ed), "not closed")
 
 
 @test
@@ -169,7 +226,7 @@ def coming_back_keeps_the_columns_scrolled_to():
         with _browse(d, ["-w", "300ms", "--wrap", "never"]) as ed:
             _wait(ed, lambda: b"000001" in _frame(ed), "no listing")
             for _ in range(5):
-                ed.send(RIGHT)
+                ed.send(WHEEL_RIGHT)
             columns = re.findall(rb"\d{9,}", _frame(ed))
             expect(columns and b"000001" not in columns[0], f"did not scroll right: {columns}")
             ed.send(ENTER)

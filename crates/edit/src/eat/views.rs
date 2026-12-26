@@ -11,10 +11,11 @@
 //! of both modes is in `doc/spec/eat-viewer.fizz`. `W` switches between them.
 //!
 //! In a listing the keys move a selected row instead, and Enter opens it
-//! as a view of its own on top ([`Stack`]); Esc goes back.
+//! as a view of its own on top ([`Stack`]); Esc goes back. Right and Left
+//! open and close its directory in place ([`View::expand`]).
 //!
-//! Long lines wrap by default (`--wrap`); `w` toggles, and Left/Right
-//! (or `h`/`l`) scroll horizontally while wrap is off.
+//! Long lines wrap by default (`--wrap`); `w` toggles, and outside a
+//! listing Left/Right (or `h`/`l`) scroll horizontally while wrap is off.
 
 use std::cell::Cell;
 use std::io;
@@ -27,7 +28,7 @@ use lsh::runtime::Language;
 
 use crate::buffer::{RcTextBuffer, TextBuffer, TopRow};
 use crate::eat::detect::{resolve_language, resolve_language_with};
-use crate::eat::listing;
+use crate::eat::listing::{self, Node};
 use crate::eat::route::SourceSpec;
 use crate::eat::source::{Content, Load, Probe, Snapshot, Source};
 use crate::eat::viewer::{self, ViewerKey};
@@ -67,7 +68,8 @@ const RUN_GRACE: Duration = Duration::from_millis(40);
 
 /// The same for a directory about to be shown for the first time: there is
 /// nothing to look at meanwhile, and its git column takes longer than a
-/// [`RUN_GRACE`] in any repository of some size.
+/// [`RUN_GRACE`] in any repository of some size. Opening one in place gets
+/// as long, so that the next key finds its entries there.
 const LISTING_GRACE: Duration = Duration::from_millis(400);
 
 /// How often a static view asks its source whether it changed.
@@ -140,25 +142,38 @@ struct View {
 /// A listing's entries, in row order, and which one is selected.
 #[derive(Default)]
 struct Rows {
-    paths: Vec<PathBuf>,
+    nodes: Vec<Node>,
     at: usize,
 }
 
 impl Rows {
-    fn selected(&self) -> Option<&PathBuf> {
-        self.paths.get(self.at)
+    fn selected(&self) -> Option<&Node> {
+        self.nodes.get(self.at)
+    }
+
+    /// Whether the selected row has its entries listed under it.
+    fn has_children(&self) -> bool {
+        let depth = |at| self.nodes.get(at).map(|n: &Node| n.depth);
+        depth(self.at + 1) > depth(self.at)
+    }
+
+    /// How far up the row is that the selected one is listed under.
+    fn to_parent(&self) -> Option<CoordType> {
+        let depth = self.selected()?.depth;
+        let up = self.nodes[..self.at].iter().rev().position(|n| n.depth < depth)?;
+        Some(-(up as CoordType) - 1)
     }
 
     /// Move the selection, stopping at either end.
     fn step(&mut self, by: CoordType) {
-        self.at = self.at.saturating_add_signed(by).min(self.paths.len().saturating_sub(1));
+        self.at = self.at.saturating_add_signed(by).min(self.nodes.len().saturating_sub(1));
     }
 
     /// The same directory listed again: the selection stays on its entry
     /// wherever that is now. If it is gone, on whatever took its row.
-    fn replace(&mut self, paths: Vec<PathBuf>) {
-        let kept = self.selected().and_then(|was| paths.iter().position(|p| p == was));
-        self.paths = paths;
+    fn replace(&mut self, nodes: Vec<Node>) {
+        let kept = self.selected().and_then(|was| nodes.iter().position(|n| n.path == was.path));
+        self.nodes = nodes;
         self.at = kept.unwrap_or(self.at);
         self.step(0);
     }
@@ -267,9 +282,9 @@ impl View {
     /// A landed load into the buffer, and what it had to say into the
     /// marker. Only the first one is an error when it fails.
     fn land(&mut self, load: Result<Load, String>) -> Result<(), String> {
-        let paths = match &load {
+        let nodes = match &load {
             Ok(Load::New(Snapshot { content: Content::Rows(rows), .. })) => {
-                Some(rows.iter().map(|row| row.path.clone()).collect())
+                Some(rows.iter().map(|row| row.node.clone()).collect())
             }
             _ => None,
         };
@@ -283,8 +298,8 @@ impl View {
         } else {
             landed.unwrap_or_else(Marker::Note)
         };
-        if let (Some(rows), Some(paths)) = (&mut self.rows, paths) {
-            rows.replace(paths);
+        if let (Some(rows), Some(nodes)) = (&mut self.rows, nodes) {
+            rows.replace(nodes);
             self.mark_selected();
             // In a listing the selected row is the reader's place, if it
             // was on screen: rows coming and going above it scroll by.
@@ -343,11 +358,53 @@ impl View {
     /// Start a load and give it `grace` to land. A source that cannot be
     /// started is a load that failed.
     fn reload(&mut self, grace: Duration) -> Result<(), String> {
-        let load = match self.source.start() {
+        let started = self.source.start();
+        self.settle(started, grace)
+    }
+
+    fn settle(&mut self, started: Result<(), String>, grace: Duration) -> Result<(), String> {
+        let load = match started {
             Ok(()) => self.source.wait_up_to(grace),
             Err(note) => Some(Err(note)),
         };
         load.map_or(Ok(()), |load| self.land(load))
+    }
+
+    /// Right: list the selected directory's entries under it, or step to
+    /// the first of them if they are.
+    fn expand(&mut self) {
+        let Some(rows) = &self.rows else { return };
+        if rows.has_children() {
+            self.select(1);
+            return;
+        }
+        let Some(node) = rows.selected().filter(|n| n.open.is_some()).cloned() else { return };
+        match std::fs::read_dir(&node.path) {
+            Ok(_) => self.fold(&node, true),
+            Err(e) => self.refuse(refusal(&node.path, &e.to_string())),
+        }
+    }
+
+    /// Left: close the selected directory, or step to the row this one is
+    /// listed under if there is nothing to close.
+    fn collapse(&mut self) {
+        let Some(rows) = &self.rows else { return };
+        if rows.has_children()
+            && let Some(node) = rows.selected().cloned()
+        {
+            self.fold(&node, false);
+        } else if let Some(up) = rows.to_parent() {
+            self.select(up);
+        }
+    }
+
+    fn fold(&mut self, node: &Node, open: bool) {
+        let started = self.source.fold(node.dirs(), open);
+        // There are rows, so the first load has landed and a failure is a
+        // note.
+        let _ = self.settle(started, LISTING_GRACE);
+        self.select(0);
+        self.refresh_header();
     }
 
     fn on_key(&mut self, key: ViewerKey, ctx: &mut Context) -> Step {
@@ -355,7 +412,8 @@ impl View {
             self.refresh_header();
         }
         let page = (self.body_h - 1).max(1);
-        // In a listing the keys that scroll move the selection.
+        // In a listing the keys that scroll move the selection, or open and
+        // close it.
         let selects = match key {
             ViewerKey::ScrollLines(d) => self.select(d),
             ViewerKey::ScrollPages(p) => self.select(p * page),
@@ -366,7 +424,16 @@ impl View {
         if selects {
             return Step::Stay;
         }
-        let selected = self.rows.as_ref().and_then(Rows::selected);
+        if let (ViewerKey::ScrollColumns(d), true) = (key, self.rows.is_some()) {
+            if d > 0 {
+                self.expand()
+            } else {
+                self.collapse()
+            }
+            ctx.needs_rerender();
+            return Step::Stay;
+        }
+        let selected = self.rows.as_ref().and_then(Rows::selected).map(|n| &n.path);
         let mut b = self.buf.borrow_mut();
         match key {
             ViewerKey::Quit => return Step::Leave(Outcome::Quit),
@@ -524,7 +591,7 @@ impl View {
             String::new()
         };
         let back = if self.nested { "esc back, " } else { "" };
-        let open = if self.rows.is_some() { "enter open, " } else { "" };
+        let open = if self.rows.is_some() { "enter open, left/right fold, " } else { "" };
         let edit = if self.rows.is_some() || self.file.is_some() { "e edit, " } else { "" };
         let header = format!(
             "{lead}{} @ {}  ({live}{status}; q exit, {back}{open}{edit}r reload, w wrap, W watch, arrows/g/G/PgUp/PgDn scroll)",
@@ -883,38 +950,106 @@ mod tests {
         std::fs::remove_file(&path).unwrap();
     }
 
-    fn paths(names: &[&str]) -> Vec<PathBuf> {
-        names.iter().map(PathBuf::from).collect()
+    fn nodes(names: &[&str]) -> Vec<Node> {
+        names.iter().map(|n| Node { path: n.into(), ..Node::default() }).collect()
+    }
+
+    fn selected(rows: &Rows) -> Option<&Path> {
+        rows.selected().map(|n| &*n.path)
     }
 
     #[test]
     fn a_selection_stays_on_its_entry_when_the_rows_change() {
-        let mut rows = Rows { paths: paths(&["a", "b", "c", "d"]), at: 2 };
-        rows.replace(paths(&["a", "aa", "b", "c", "d"]));
-        assert_eq!(rows.selected(), Some(&"c".into()));
-        rows.replace(paths(&["c", "d"]));
+        let mut rows = Rows { nodes: nodes(&["a", "b", "c", "d"]), at: 2 };
+        rows.replace(nodes(&["a", "aa", "b", "c", "d"]));
+        assert_eq!(selected(&rows), Some(Path::new("c")));
+        rows.replace(nodes(&["c", "d"]));
         assert_eq!(rows.at, 0);
         // gone, the row that took its place.
-        rows.replace(paths(&["d", "e"]));
+        rows.replace(nodes(&["d", "e"]));
         assert_eq!(rows.at, 0);
         rows.at = 1;
-        rows.replace(paths(&["d"]));
-        assert_eq!(rows.selected(), Some(&"d".into()));
+        rows.replace(nodes(&["d"]));
+        assert_eq!(selected(&rows), Some(Path::new("d")));
         rows.replace(Vec::new());
-        assert_eq!(rows.selected(), None);
+        assert_eq!(selected(&rows), None);
         rows.step(1);
-        rows.replace(paths(&["x", "y"]));
-        assert_eq!(rows.selected(), Some(&"x".into()));
+        rows.replace(nodes(&["x", "y"]));
+        assert_eq!(selected(&rows), Some(Path::new("x")));
     }
 
     #[test]
     fn a_selection_stops_at_either_end() {
-        let mut rows = Rows { paths: paths(&["a", "b", "c"]), at: 0 };
+        let mut rows = Rows { nodes: nodes(&["a", "b", "c"]), at: 0 };
         for (by, at) in [(-1, 0), (1, 1), (CoordType::MAX, 2), (1, 2), (-5, 0), (CoordType::MIN, 0)]
         {
             rows.step(by);
             assert_eq!(rows.at, at, "after {by}");
         }
+    }
+
+    #[test]
+    fn directories_open_and_close_in_place() {
+        let dir = scratch_file("fold");
+        let _ = std::fs::remove_dir_all(&dir);
+        for sub in ["a/b/c", "a/b/d", "empty"] {
+            std::fs::create_dir_all(dir.join(sub)).unwrap();
+        }
+        std::fs::write(dir.join("a/b/c/f"), "").unwrap();
+        std::fs::write(dir.join("z"), "").unwrap();
+        let mut view = View::open(SourceSpec::Dir(dir.clone()), &opts()).unwrap();
+        view.body_h = 10;
+        if view.first_pending {
+            view.reload(Duration::from_secs(5)).unwrap();
+        }
+        let at = |view: &View| {
+            let rows = view.rows.as_ref().unwrap();
+            let rel = selected(rows).unwrap().strip_prefix(&dir).unwrap().to_path_buf();
+            (rel.display().to_string(), rows.nodes.len())
+        };
+        type Press = fn(&mut View);
+        let (right, left): (Press, Press) = (View::expand, View::collapse);
+        let down: Press = |view| _ = view.select(1);
+        for (i, (press, path, rows)) in [
+            (left, "a/b", 3),
+            (right, "a/b", 5),
+            (right, "a/b/c", 5),
+            (right, "a/b/c", 6),
+            (right, "a/b/c/f", 6),
+            (right, "a/b/c/f", 6),
+            (left, "a/b/c", 6),
+            (left, "a/b/c", 5),
+            (left, "a/b", 5),
+            (left, "a/b", 3),
+            (down, "empty", 3),
+            // nothing to show, so nothing to close or to step to.
+            (right, "empty", 3),
+            (right, "empty", 3),
+            (left, "empty", 3),
+            (down, "z", 3),
+            (right, "z", 3),
+            (left, "z", 3),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            press(&mut view);
+            assert_eq!(at(&view), (path.to_string(), rows), "press {i}");
+        }
+
+        // the chain comes apart, and stays open.
+        view.select(CoordType::MIN);
+        view.expand();
+        std::fs::write(dir.join("a/new"), "").unwrap();
+        view.reload(Duration::from_secs(5)).unwrap();
+        assert_eq!(at(&view), ("a/b".to_string(), 7));
+
+        std::fs::remove_dir_all(dir.join("empty")).unwrap();
+        view.select(CoordType::MAX);
+        view.select(-1);
+        view.expand();
+        assert!(view.header.starts_with("[empty: "), "{}", view.header);
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]
@@ -940,7 +1075,7 @@ mod tests {
         views.top.select(1);
         std::fs::create_dir(dir.join("above")).unwrap();
         views.top.reload(Duration::from_secs(5)).unwrap();
-        assert_eq!(views.top.rows.as_ref().unwrap().selected(), Some(&dir.join("sock")));
+        assert_eq!(selected(views.top.rows.as_ref().unwrap()), Some(&*dir.join("sock")));
         assert_eq!((views.top.buf.borrow().marked_rows(), views.top.offset.y), (Some(2..3), 1));
 
         // covered with a listing in flight, which is dropped on the way back.
