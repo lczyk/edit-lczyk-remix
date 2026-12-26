@@ -355,6 +355,7 @@ impl Walk<'_> {
             }
             let (sub, sub_parent) = (e.path.clone(), e.rel_path());
             let by_depth = levels > 1
+                && e.is_real_dir()
                 && e.name != ".git"
                 && !self.ignored.iter().any(|ign| covers(ign, &sub_parent));
             if e.is_real_dir() {
@@ -573,8 +574,9 @@ fn git_columns(paths: &[(String, String)], status: &[([u8; 2], String)]) -> Vec<
         };
         for &i in rows.into_iter().flatten() {
             let below = rel.is_empty() || covers(rel.trim_end_matches('/'), &paths[i].1);
-            if below && cols[i] == ['-', '-'] {
-                cols[i] = display_status(*b"??");
+            // Staged as deleted, it can still be there untracked.
+            if below && cols[i][1] == '-' {
+                merge(&mut cols[i], display_status(*b"??"));
             }
         }
     }
@@ -1000,6 +1002,8 @@ mod tests {
         }
         let rows = [("src".to_string(), "src".to_string()), ("src/a".into(), "src/a".into())];
         assert_eq!(git_columns(&rows, &[(*b"??", "src/".into())]), [['-', 'N'], ['-', 'N']]);
+        let st = [(*b"D ", "src/a".into()), (*b"??", "src/".into())];
+        assert_eq!(git_columns(&rows, &st), [['D', 'N'], ['D', 'N']]);
     }
 
     #[test]

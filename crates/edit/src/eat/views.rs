@@ -190,7 +190,8 @@ impl Rows {
             nodes
                 .iter()
                 .position(|n| n.path == was.path)
-                .or_else(|| nodes.iter().position(|n| on_row(n, was) || on_row(was, n)))
+                .or_else(|| nodes.iter().position(|n| on_row(n, was)))
+                .or_else(|| nodes.iter().position(|n| on_row(was, n)))
         });
         self.nodes = nodes;
         self.at = kept.unwrap_or(self.at);
@@ -424,7 +425,7 @@ impl View {
     /// it yet.
     fn folding(&self) -> bool {
         self.rows.as_ref().and_then(Rows::selected).is_some_and(|node| {
-            self.source.folded(node).is_some_and(|open| node.open != Some(open))
+            node.open.is_some_and(|open| self.source.folded(node) == Some(!open))
         })
     }
 
@@ -744,8 +745,8 @@ impl Stack {
         // view has no poll to ask again.
         let loading = view.source.is_running();
         view.source.forget();
-        if loading {
-            let _ = view.source.start();
+        if loading && let Err(note) = view.source.start() {
+            view.marker = Marker::Note(note);
         }
         view.next_poll = Instant::now();
         view.refresh_header();
@@ -1076,6 +1077,9 @@ mod tests {
         assert_eq!(selected(&rows), Some(Path::new("a/b")));
         rows.replace(vec![node("a", 0), node("z", 0)]);
         assert_eq!(selected(&rows), Some(Path::new("a")));
+        rows.replace(vec![node("a/b", 1), node("z", 0)]);
+        rows.replace(vec![node("a", 0), node("a/b/c", 1), node("z", 0)]);
+        assert_eq!(selected(&rows), Some(Path::new("a/b/c")));
         // the entry itself, where both are listed.
         rows.replace(vec![node("a/b", 1)]);
         rows.replace(vec![node("a", 0), node("a/b", 0)]);
@@ -1167,6 +1171,17 @@ mod tests {
         view.reload(Duration::from_secs(5)).unwrap();
         view.reload(Duration::from_secs(5)).unwrap();
         assert_eq!((at(&view), view.folding()), (("a/b".to_string(), 3), false));
+
+        // a file in place of a directory that was open has nothing to close.
+        view.expand();
+        view.expand();
+        view.expand();
+        assert_eq!(at(&view), ("a/b/c".to_string(), 6));
+        std::fs::remove_dir_all(dir.join("a/b/c")).unwrap();
+        std::fs::write(dir.join("a/b/c"), "").unwrap();
+        view.reload(Duration::from_secs(5)).unwrap();
+        view.collapse();
+        assert_eq!(at(&view), ("a/b".to_string(), 5));
 
         std::fs::remove_dir_all(dir.join("empty")).unwrap();
         view.select(CoordType::MAX);
