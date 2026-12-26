@@ -8,6 +8,7 @@ program, so both forms are driven.
 """
 
 import os
+import re
 import subprocess
 import tempfile
 import time
@@ -22,6 +23,11 @@ def _write(path, lines):
 
 def _numbered(n, tag):
     return ["line %03d %s" % (i, tag) for i in range(n)]
+
+
+def statuses(screen):
+    """The status letter of each header drawn, right after its clock."""
+    return re.findall(rb"@ \d\d:\d\d:\d\d (.)  q quit", screen)
 
 
 def _run_cli(argv, timeout=5.0):
@@ -114,8 +120,8 @@ def a_static_command_view_does_not_poll():
             # and must not run or claim a change on its own.
             pause(2.6)
             ed.drain(0.2)
-            expect(b"M; q exit" not in ed.plain, "a static command view raised the marker")
-            expect(b"M; q exit" not in ed.screen(), "a static command view raised the marker")
+            expect(b"M" not in statuses(ed.plain), "a static command view raised the marker")
+            expect(statuses(ed.screen())[-1:] == [b" "], "a static command view has a status")
             ed.send(b"q")
 
 
@@ -123,7 +129,7 @@ def a_static_command_view_does_not_poll():
 def a_slow_command_does_not_block_the_viewer():
     with Edit(["--eat", "--color", "never", "-w", "300ms", "-x", "--",
                "sh", "-c", "sleep 2; echo v1"], cols=100, rows=8) as ed:
-        expect(b"R; q exit" in ed.plain, f"no running status at startup: {ed.plain[:200]!r}")
+        expect(b"*" in statuses(ed.plain), f"no running status at startup: {ed.plain[:200]!r}")
         expect(b"live 300ms" in ed.plain, "the header does not say it is live")
         # keys are answered while the command runs: q quits at once. the
         # pty has to be drained meanwhile, or the exit blocks on the tty.
@@ -140,12 +146,12 @@ def a_slow_command_does_not_block_the_viewer():
 def a_slow_command_lands_when_it_returns():
     with Edit(["--eat", "--color", "never", "-x", "--",
                "sh", "-c", "sleep 1; echo land$((40 + 2))"], cols=100, rows=8) as ed:
-        expect(b"R; q exit" in ed.plain, "no running status at startup")
+        expect(b"*" in statuses(ed.plain), "no running status at startup")
         expect(b"land42" not in ed.plain, "output before the command returned")
         pause(1.6)
         ed.drain(0.2)
         expect(b"land42" in ed.plain, "the output did not land")
-        expect(b"-; q exit" in ed.screen(), "the running status outlived the run")
+        expect(statuses(ed.screen())[-1:] == [b" "], "the running status outlived the run")
         ed.send(b"q")
 
 

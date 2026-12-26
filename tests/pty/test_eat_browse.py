@@ -253,7 +253,7 @@ def a_live_listing_catches_up_on_the_way_back():
         with _browse(d, ["-w", "60m"]) as ed:
             _wait(ed, lambda: b"a.txt" in _frame(ed), "no listing")
             ed.send(ENTER)
-            _wait(ed, lambda: b"esc back" in ed.screen(), "the file did not open")
+            _wait(ed, lambda: b"a.txt line 0" in _frame(ed), "the file did not open")
             _tree(d, ["b.txt"])
             ed.send(ESC)
             _wait(ed, lambda: b"b.txt" in _frame(ed), "the new file is not listed")

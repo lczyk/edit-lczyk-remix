@@ -7,6 +7,7 @@ and refuses everything else with exit 2 rather than half-working.
 """
 
 import os
+import re
 import subprocess
 import tempfile
 
@@ -42,7 +43,7 @@ def a_changed_file_is_loaded_without_a_keypress():
         path = os.path.join(d, "doc.txt")
         _write(path, _numbered(40, "v1"))
         with Edit(["--eat", "--color", "never", "-w", "200ms", path], cols=120, rows=8) as ed:
-            expect(b"live 200ms" in ed.plain, "the header does not say it is live")
+            expect(b"live 200ms [x]" in ed.plain, "the header does not say it is live")
             for _ in range(10):
                 ed.send(b"j")
             expect(b"line 010 v1" in ed.plain, "did not scroll before the change")
@@ -60,7 +61,7 @@ def a_changed_command_output_is_loaded_without_a_keypress():
         env = {"EAT_WATCH_INTERVAL_MS": "300"}
         with Edit(["--eat", "--color", "never", "-w", "-x", "--", "cat", path],
                   cols=120, rows=8, env=env) as ed:
-            expect(b"live 300ms" in ed.plain, "the env default did not reach the header")
+            expect(b"live 300ms [x]" in ed.plain, "the env default did not reach the header")
             for _ in range(10):
                 ed.send(b"j")
             _write(path, _numbered(40, "v2"))
@@ -174,20 +175,39 @@ def keys_between_polls_do_not_put_them_off():
 
 
 @test
-def shift_w_turns_the_live_view_on_and_off():
+def shift_r_turns_the_live_view_on_and_off():
     with tempfile.TemporaryDirectory() as d:
         path = os.path.join(d, "doc.txt")
         _write(path, _numbered(5, "v1"))
         env = {"EAT_WATCH_INTERVAL_MS": "200"}
         with Edit(["--eat", "--color", "never", "doc.txt"], cols=120, rows=8, env=env, cwd=d) as ed:
-            expect(b"live" not in ed.screen(), "live without being asked")
-            ed.send(b"W")
-            expect(b"live 200ms" in ed.screen(), "W did not turn the live view on")
+            expect(b"R live 200ms [ ]" in ed.screen(), "live without being asked")
+            ed.send(b"R")
+            expect(b"R live 200ms [x]" in ed.screen(), "R did not turn the live view on")
             _write(path, _numbered(5, "v2"))
             expect(_settles_on(ed, b"line 000 v2"), "the change was not picked up")
-            ed.send(b"W")
-            expect(b"live" not in ed.screen(), "W did not turn the live view off")
+            ed.send(b"R")
+            expect(b"R live 200ms [ ]" in ed.screen(), "R did not turn the live view off")
             _write(path, _numbered(5, "v3"))
             pause(0.6)
             expect(b"v3" not in ed.screen(), "still loading with the live view off")
             ed.send(b"q")
+
+
+@test
+def a_live_view_looks_the_same_however_it_was_turned_on():
+    with tempfile.TemporaryDirectory() as d:
+        _write(os.path.join(d, "doc.txt"), _numbered(20, "v1"))
+
+        def screen(argv, keys):
+            with Edit(["--eat", "--color", "always", *argv, "doc.txt"], cols=100, rows=8, cwd=d) as ed:
+                ed.send(keys)
+                shown = re.sub(rb"\d\d:\d\d:\d\d", b"clock", ed.screen())
+                ed.send(b"q")
+                return shown
+
+        asked, pressed = screen(["-w"], b""), screen([], b"R")
+        expect(b"R live 1s [x]" in asked, f"not live: {asked!r}")
+        expect(asked == pressed, f"-w: {asked!r}, R: {pressed!r}")
+        static = screen([], b"")
+        expect(static.replace(b"live 1s [ ]", b"live 1s [x]") == asked, f"static: {static!r}")

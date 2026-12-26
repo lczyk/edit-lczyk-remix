@@ -8,7 +8,7 @@
 //! when the source's probe says so; live (`-w`), it loads whenever the
 //! source may have changed. The view never asks what kind of source it
 //! has: a load is started and polled, and lands when it lands. The model
-//! of both modes is in `doc/spec/eat-viewer.fizz`. `W` switches between them.
+//! of both modes is in `doc/spec/eat-viewer.fizz`. `R` switches between them.
 //!
 //! In a listing the keys move a selected row instead, and Enter opens it
 //! as a view of its own on top ([`Stack`]); Esc goes back. Right and Left
@@ -32,8 +32,10 @@ use crate::eat::listing::{self, Node};
 use crate::eat::route::SourceSpec;
 use crate::eat::source::{Content, Load, Probe, Snapshot, Source};
 use crate::eat::viewer::{self, ViewerKey};
+use crate::framebuffer::IndexedColor;
 use crate::helpers::{CoordType, Point, Size};
 use crate::mount;
+use crate::oklab::StraightRgba;
 use crate::tui::Context;
 
 /// The header's one marker slot. `Modified` is the probe noticing a
@@ -44,6 +46,15 @@ enum Marker {
     None,
     Modified,
     Note(String),
+}
+
+/// How a piece of the header is coloured.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Tone {
+    Plain,
+    Dim,
+    Modified,
+    Failed,
 }
 
 /// How the view ended.
@@ -63,7 +74,7 @@ pub(crate) enum Outcome {
 const RUN_POLL: Duration = Duration::from_millis(100);
 
 /// How long a freshly started load is given to land before the view
-/// shows the `R` status: a `cat` lands inside this and never flashes.
+/// shows the `*` status: a `cat` lands inside this and never flashes.
 const RUN_GRACE: Duration = Duration::from_millis(40);
 
 /// The same for a directory about to be shown for the first time: there is
@@ -92,13 +103,14 @@ pub(crate) struct Options {
 
 /// One source on screen, and everything the reader did to it.
 ///
-/// Live (`-w`, or `W` since), every interval the source is probed and, unless the probe says
-/// nothing changed, loaded again as if `r` had been pressed. Static, the
+/// Live (`-w`, or `R` since), every interval the source is probed and,
+/// unless the probe says nothing changed, loaded again as if `r` had been
+/// pressed. Static, the
 /// probe only raises the `M` (modified) status, and a source without a
 /// probe is not touched until `r`.
 ///
 /// A load may take time (commands and listings run in the background): the view
-/// paints at once with the `R` status in the header, keeps answering keys,
+/// paints at once with the `*` status in the header, keeps answering keys,
 /// and shows the result when it lands. One load at a time; a poll or `r`
 /// that finds one in flight does nothing.
 struct View {
@@ -125,7 +137,7 @@ struct View {
     /// The first load has yet to land; failing, it leaves nothing to show.
     first_pending: bool,
     next_poll: Instant,
-    header: String,
+    header: Vec<(Tone, String)>,
     /// The textarea's visual scroll offset: as last painted, plus the
     /// vertical scroll asked for since.
     offset: Point,
@@ -207,7 +219,7 @@ fn spec_of(path: &Path) -> io::Result<SourceSpec> {
 impl View {
     /// Open `spec` and start its first load. A source that cannot be
     /// started or read at all is an error, as there is nothing to show. One
-    /// that is slow lands later, under the `R` status, and is still the
+    /// that is slow lands later, under the `*` status, and is still the
     /// first.
     fn open(spec: SourceSpec, opts: &Options) -> Result<View, String> {
         let unknown = |name: String| format!("unknown language '{name}'");
@@ -263,7 +275,7 @@ impl View {
             marker: Marker::None,
             first_pending: true,
             next_poll: Instant::now(),
-            header: String::new(),
+            header: Vec::new(),
             offset: Point::default(),
             body_h: 0,
             revealing: false,
@@ -472,9 +484,11 @@ impl View {
                 let (top, _) = b.resolve_visual_pos(Point { x: 0, y: self.offset.y });
                 b.set_word_wrap(self.wrap);
                 b.request_top_row(TopRow::At(top));
+                drop(b);
+                self.refresh_header();
                 ctx.needs_rerender();
             }
-            ViewerKey::ToggleWatch => {
+            ViewerKey::ToggleLive => {
                 drop(b);
                 self.toggle_live();
                 ctx.needs_rerender();
@@ -569,41 +583,70 @@ impl View {
         if self.source.is_running() { Instant::now() + RUN_POLL } else { self.next_poll }
     }
 
-    /// The status is one letter whatever it says (`R` running, `E` the last
-    /// load failed, `M` modified on disk, `-` none): it flips with every
-    /// live load, and a change of width would shift the rest of the line. A
-    /// note's text leads so a long path cannot push it off a narrow screen;
-    /// it only changes when a load's outcome does.
+    /// What is there in every view comes first, in the same place whatever
+    /// its state: live or not only ticks a box, and the status is one
+    /// letter (`*` a load is running, `E` the last one failed, `M` modified
+    /// on disk), since with a live view it flips all the time. A note's text
+    /// leads so a long path cannot push it off a narrow screen; it only
+    /// changes when a load's outcome does.
     fn refresh_header(&mut self) {
-        let lead = match (&self.refused, &self.marker) {
-            (Some(note), _) | (None, Marker::Note(note)) => format!("[{note}] "),
-            (None, Marker::None | Marker::Modified) => String::new(),
-        };
-        let status = match self.marker {
-            _ if self.source.is_running() => 'R',
-            Marker::Note(_) => 'E',
-            Marker::Modified => 'M',
-            Marker::None => '-',
-        };
-        let live = if self.live {
-            format!("live {}ms, ", self.interval.as_millis())
-        } else {
-            String::new()
-        };
-        let back = if self.nested { "esc back, " } else { "" };
-        let open = if self.rows.is_some() { "enter open, left/right fold, " } else { "" };
-        let edit = if self.rows.is_some() || self.file.is_some() { "e edit, " } else { "" };
-        let header = format!(
-            "{lead}{} @ {}  ({live}{status}; q exit, {back}{open}{edit}r reload, w wrap, W watch, arrows/g/G/PgUp/PgDn scroll)",
-            self.label,
-            format_clock(),
-        );
+        let mut header = Vec::new();
+        if let (Some(note), _) | (None, Marker::Note(note)) = (&self.refused, &self.marker) {
+            header.push((Tone::Failed, format!("[{note}] ")));
+        }
+        header.push((Tone::Plain, self.label.clone()));
+        header.push((Tone::Dim, format!(" @ {} ", format_clock())));
+        header.push(match self.marker {
+            _ if self.source.is_running() => (Tone::Dim, "*".into()),
+            Marker::Note(_) => (Tone::Failed, "E".into()),
+            Marker::Modified => (Tone::Modified, "M".into()),
+            Marker::None => (Tone::Dim, " ".into()),
+        });
+
+        let ticked = |on| if on { "[x]" } else { "[ ]" };
+        let live = format!("live {} {}", format_interval(self.interval), ticked(self.live));
+        let wrap = format!("wrap {}", ticked(self.wrap));
+        let listing = self.rows.is_some();
+        for (there, key, what) in [
+            (true, "q", "quit"),
+            (true, "R", &*live),
+            (true, "w", &*wrap),
+            (true, "r", "reload"),
+            (self.nested, "esc", "back"),
+            (listing || self.file.is_some(), "e", "edit"),
+            (listing, "enter", "open"),
+            (listing, "left/right", "fold"),
+        ] {
+            if there {
+                header.push((Tone::Plain, format!("  {key}")));
+                header.push((Tone::Dim, format!(" {what}")));
+            }
+        }
         // Names and a command's stderr can hold anything.
-        self.header = listing::escape_controls(&header).into_owned();
+        for (_, text) in &mut header {
+            *text = listing::escape_controls(text).into_owned();
+        }
+        self.header = header;
+    }
+
+    fn draw_header(&self, ctx: &mut Context) {
+        ctx.styled_label_begin("snapshot-header");
+        for (tone, text) in &self.header {
+            let color = match tone {
+                Tone::Plain => StraightRgba::zero(),
+                // Some palettes have bright black as good as the background.
+                Tone::Dim => ctx.indexed_alpha(IndexedColor::Background, 1, 3),
+                Tone::Modified => ctx.indexed(IndexedColor::Yellow),
+                Tone::Failed => ctx.indexed(IndexedColor::Red),
+            };
+            ctx.styled_label_set_foreground(color);
+            ctx.styled_label_add_text(text);
+        }
+        ctx.styled_label_end();
     }
 
     fn draw(&mut self, ctx: &mut Context) {
-        ctx.label("snapshot-header", &self.header);
+        self.draw_header(ctx);
 
         // NB: no `inherit_focus()` -- unfocused textarea suppresses the
         // terminal cursor. mouse-wheel scroll still works (handled
@@ -851,6 +894,14 @@ fn reflow_on_ambiguous_width(buf: RcTextBuffer) -> mount::ProbeCallback {
     })
 }
 
+/// `1s`, or `1500ms` when it isn't whole seconds.
+fn format_interval(interval: Duration) -> String {
+    match interval.as_millis() {
+        ms if ms % 1000 == 0 => format!("{}s", ms / 1000),
+        ms => format!("{ms}ms"),
+    }
+}
+
 /// approximate hh:mm:ss using system time. avoids a chrono dep.
 fn format_clock() -> String {
     use std::time::{SystemTime, UNIX_EPOCH};
@@ -896,6 +947,21 @@ mod tests {
         String::from_utf8_lossy(view.buf.borrow().read_forward(0)).into_owned()
     }
 
+    fn header(view: &View) -> String {
+        view.header.iter().map(|(_, text)| text.as_str()).collect()
+    }
+
+    /// The status letter, right after the clock.
+    fn status(view: &View) -> String {
+        view.header
+            .iter()
+            .skip_while(|(_, text)| !text.starts_with(" @ "))
+            .nth(1)
+            .unwrap()
+            .1
+            .clone()
+    }
+
     fn scratch_file(tag: &str) -> PathBuf {
         let name = format!("eat-view-{tag}-{}", std::process::id());
         std::env::temp_dir().join(name)
@@ -931,11 +997,11 @@ mod tests {
         view.toggle_live();
         assert!(view.tick().unwrap(), "no poll until the interval was up");
         assert_eq!((&view.marker, text(&view).as_str()), (&Marker::None, "one\ntwo\n"));
-        assert!(view.header.contains("live 3600000ms"), "{}", view.header);
+        assert!(header(&view).contains("R live 3600s [x]"), "{}", header(&view));
 
         // off again, a change is only marked.
         view.toggle_live();
-        assert!(!view.header.contains("live"), "{}", view.header);
+        assert!(header(&view).contains("R live 3600s [ ]"), "{}", header(&view));
         std::fs::write(&path, "three\n").unwrap();
         assert!(!view.tick().unwrap(), "turning live off polled");
         assert!(due(&mut view));
@@ -1048,7 +1114,7 @@ mod tests {
         view.select(CoordType::MAX);
         view.select(-1);
         view.expand();
-        assert!(view.header.starts_with("[empty: "), "{}", view.header);
+        assert!(header(&view).starts_with("[empty: "), "{}", header(&view));
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
@@ -1081,20 +1147,24 @@ mod tests {
         // covered with a listing in flight, which is dropped on the way back.
         views.top.source.start().unwrap();
         views.top.refresh_header();
-        assert!(views.top.header.contains("R; "), "{}", views.top.header);
+        assert_eq!(status(&views.top), "*");
         views.open(&dir.join("sub"), &opts);
         views.open(&dir.join("sub/f.txt"), &opts);
         assert_eq!((views.under.len(), text(&views.top).as_str()), (2, "hello\n"));
         assert!(views.top.live && views.top.nested, "live as the listing it came from");
         assert!(views.back() && views.back());
         assert_eq!(views.top.label, dir.display().to_string());
-        assert!(!views.top.header.contains("R; "), "{}", views.top.header);
+        assert_eq!(status(&views.top), " ");
 
         // reading a socket or a pipe may never end, and "gone" has no end at all.
         for name in ["sock", "gone"] {
             views.open(&dir.join(name), &opts);
             assert!(views.under.is_empty(), "{name} opened");
-            assert!(views.top.header.starts_with(&format!("[{name}: ")), "{}", views.top.header);
+            assert!(
+                header(&views.top).starts_with(&format!("[{name}: ")),
+                "{}",
+                header(&views.top)
+            );
         }
         std::fs::remove_dir_all(&dir).unwrap();
     }

@@ -81,7 +81,7 @@ def e_does_nothing_without_a_file():
         expect(b"e edit" not in ed.screen(), "header offers edit for a command")
         ed.send(b"e")
         screen = ed.screen()
-        expect(b"from a command" in screen and b"q exit" in screen, "the viewer did not stay up")
+        expect(b"from a command" in screen and b"q quit" in screen, "the viewer did not stay up")
 
 
 @test

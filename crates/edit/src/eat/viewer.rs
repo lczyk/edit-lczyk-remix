@@ -32,10 +32,10 @@ pub(crate) enum ViewerKey {
     SelectAll,
     /// Bare `w` -- toggle word wrap.
     ToggleWrap,
-    /// `W` -- turn the live view on or off.
-    ToggleWatch,
     /// `r` -- load the source again.
     Reload,
+    /// `R` -- keep doing so: turn the live view on or off.
+    ToggleLive,
     /// Bare `e` -- open the file in the editor.
     Edit,
     /// Signed line count: negative is up.
@@ -81,10 +81,10 @@ pub(crate) fn classify(k: InputKey) -> Option<ViewerKey> {
         Some(ViewerKey::Copy)
     } else if bare == vk::A && primary {
         Some(ViewerKey::SelectAll)
-    } else if bare == vk::W {
-        Some(if shifted { ViewerKey::ToggleWatch } else { ViewerKey::ToggleWrap })
+    } else if bare == vk::W && !shifted {
+        Some(ViewerKey::ToggleWrap)
     } else if bare == vk::R {
-        Some(ViewerKey::Reload)
+        Some(if shifted { ViewerKey::ToggleLive } else { ViewerKey::Reload })
     } else if k == vk::E {
         Some(ViewerKey::Edit)
     } else if bare == vk::UP || (bare == vk::K && !shifted) {
@@ -164,11 +164,17 @@ mod tests {
     }
 
     #[test]
-    fn ctrl_w_quits_but_w_wraps_and_shift_w_watches() {
+    fn ctrl_w_quits_but_w_wraps() {
         assert_eq!(key(kbmod::CTRL | vk::Q), Some(ViewerKey::Quit));
         assert_eq!(key(kbmod::CTRL | vk::W), Some(ViewerKey::Quit));
         assert_eq!(key(vk::W), Some(ViewerKey::ToggleWrap));
-        assert_eq!(key(vk::W.with_modifiers(kbmod::SHIFT)), Some(ViewerKey::ToggleWatch));
+        assert_eq!(key(vk::W.with_modifiers(kbmod::SHIFT)), None);
+    }
+
+    #[test]
+    fn r_reloads_and_shift_r_goes_live() {
+        assert_eq!(key(vk::R), Some(ViewerKey::Reload));
+        assert_eq!(key(vk::R.with_modifiers(kbmod::SHIFT)), Some(ViewerKey::ToggleLive));
     }
 
     #[test]
