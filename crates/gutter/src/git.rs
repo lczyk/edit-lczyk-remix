@@ -73,7 +73,10 @@ pub fn dir_status(dir: &Path) -> io::Result<Vec<([u8; 2], String)>> {
         .map_err(|_| io::Error::new(io::ErrorKind::InvalidData, "non-utf8 prefix"))?
         .trim_end_matches('\n')
         .to_string();
-    let out = git_stdout(dir, &["status", "--porcelain=v1", "-z", "--ignored", "--", "."])?;
+    // Spelled out, since `status.showUntrackedFiles` also decides whether an
+    // ignored directory is named or each file in it.
+    let args = ["status", "--porcelain=v1", "-z", "--ignored", "--untracked-files=normal"];
+    let out = git_stdout(dir, &[&args[..], &["--", "."]].concat())?;
     Ok(parse_porcelain_z(&out, &prefix))
 }
 
