@@ -208,6 +208,13 @@ impl Source {
         }
     }
 
+    /// Leave a listing in flight to finish by itself, unread.
+    pub(crate) fn forget_listing(&mut self) {
+        if let Kind::Dir { run, .. } = &mut self.kind {
+            *run = None;
+        }
+    }
+
     /// `Some` once a started load has landed.
     pub(crate) fn poll(&mut self) -> Option<Result<Load, String>> {
         match &mut self.kind {
@@ -249,9 +256,11 @@ impl Source {
     fn load_now(&mut self) -> Result<Load, String> {
         let content = match &mut self.kind {
             Kind::File { path, stat } => {
-                // The stat is taken whatever the open says: a file that is
-                // gone is `None`, and stays `Unchanged` until it is back.
-                *stat = FileStat::from_path(path).ok();
+                // Nothing is on record until it opens. A file that is gone
+                // stays `Unchanged` until it is back, and one that is there
+                // but unreadable is `Changed`, to be tried again.
+                let now = FileStat::from_path(path).ok();
+                *stat = None;
                 let file = std::fs::File::open(&*path).map_err(|e| e.to_string())?;
                 let meta = file.metadata().ok();
                 // One opens fine and only fails when read, which is too
@@ -259,6 +268,7 @@ impl Source {
                 if meta.as_ref().is_some_and(|m| m.is_dir()) {
                     return Err(io::Error::from(io::ErrorKind::IsADirectory).to_string());
                 }
+                *stat = now;
                 let size_hint = meta.map(|m| m.len() as usize);
                 Content::Reader { reader: Box::new(file), size_hint }
             }
@@ -348,6 +358,7 @@ mod tests {
         std::fs::create_dir(&path).unwrap();
         assert_eq!(source.probe(), Probe::Changed);
         assert!(source.load().is_err(), "a directory in its place is not read");
+        assert_eq!(source.probe(), Probe::Changed, "and is tried again");
         std::fs::remove_dir(&path).unwrap();
         std::fs::write(&path, "back\n").unwrap();
         assert_eq!(source.probe(), Probe::Changed);

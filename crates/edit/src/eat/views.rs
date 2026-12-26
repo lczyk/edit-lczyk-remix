@@ -123,9 +123,6 @@ struct View {
     /// The first load has yet to land; failing, it leaves nothing to show.
     first_pending: bool,
     next_poll: Instant,
-    /// The load in flight was started before another view covered this one,
-    /// so what it brings may be old and is no reason to put off a poll.
-    outdated_load: bool,
     header: String,
     /// The textarea's visual scroll offset: as last painted, plus the
     /// vertical scroll asked for since.
@@ -249,7 +246,6 @@ impl View {
             marker: Marker::None,
             first_pending: true,
             next_poll: Instant::now(),
-            outdated_load: false,
             header: String::new(),
             offset: Point::default(),
             body_h: 0,
@@ -455,9 +451,7 @@ impl View {
         // is in flight.
         if let Some(load) = self.source.poll() {
             self.land(load)?;
-            if !std::mem::take(&mut self.outdated_load) {
-                self.polled();
-            }
+            self.polled();
             touched = true;
         }
 
@@ -609,7 +603,8 @@ impl Stack {
     fn back(&mut self) -> bool {
         let Some(mut view) = self.under.pop() else { return false };
         view.show(self.top.offset.x);
-        view.outdated_load = view.source.is_running();
+        // From before it was covered, so what it brings may be old.
+        view.source.forget_listing();
         view.next_poll = Instant::now();
         self.left = Some(std::mem::replace(&mut self.top, view));
         true
