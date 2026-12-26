@@ -280,3 +280,14 @@ def a_pager_is_a_tty_for_colour_and_no_more():
                 timeout=5,
             )
             expect((b"\x1b[" in proc.stdout) == coloured, f"NO_COLOR={no_color}: {proc.stdout!r}")
+
+
+@test
+def control_characters_in_a_name_stay_out_of_the_statusbar():
+    with tempfile.TemporaryDirectory() as tmp:
+        name = "a\x1b]0;owned\x07b"
+        with open(os.path.join(tmp, name), "w") as f:
+            f.write("body\n")
+        with Edit([name], cols=80, rows=10, cwd=tmp) as ed:
+            expect(b"body" in ed.screen(), "the file did not open")
+            expect(b"\x1b]0;owned" not in ed.buf, "the name reached the terminal raw")

@@ -771,6 +771,16 @@ impl LineBuffer {
             &text[..text.len().min(32)]
         );
 
+        // Goes to the terminal as it is, so an escape in here is obeyed.
+        crate::sanity_check!(
+            framebuffer_text_has_no_controls,
+            !text.contains(char::is_control),
+            "y={} x={} text={:?}",
+            y,
+            origin_x,
+            text
+        );
+
         let Some(line) = self.lines.get_mut(y as usize) else {
             return;
         };
