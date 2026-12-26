@@ -13,15 +13,24 @@
 //! Long lines wrap by default (`--wrap`); `w` toggles, and Left/Right
 //! (or `h`/`l`) scroll horizontally while wrap is off.
 
+use std::cell::Cell;
 use std::io;
+use std::ops::ControlFlow;
+use std::path::PathBuf;
+use std::rc::Rc;
 use std::time::{Duration, Instant};
 
 use lsh::runtime::Language;
 
 use crate::buffer::{RcTextBuffer, TextBuffer, TopRow};
+use crate::eat::detect::{resolve_language, resolve_language_with};
+use crate::eat::listing;
+use crate::eat::route::SourceSpec;
 use crate::eat::source::{Content, Load, Probe, Source};
 use crate::eat::viewer::{self, ViewerKey};
-use crate::helpers::CoordType;
+use crate::helpers::{CoordType, Point, Size};
+use crate::mount;
+use crate::tui::Context;
 
 /// The header's one marker slot. `Modified` is the probe noticing a
 /// change behind the viewer; `Note` is what the last load had to say --
@@ -34,12 +43,13 @@ enum Marker {
 }
 
 /// How the view ended.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum Outcome {
     Quit,
-    /// `e`: open the source in the editor, at the logical line on the top
+    /// `e`: open the file in the editor, at the logical line on the top
     /// row of the view.
     Edit {
+        path: PathBuf,
         line: CoordType,
     },
 }
@@ -52,143 +62,301 @@ const RUN_POLL: Duration = Duration::from_millis(100);
 /// shows the `R` status: a `cat` lands inside this and never flashes.
 const RUN_GRACE: Duration = Duration::from_millis(40);
 
-/// Run the snapshot tui pager over `source`, mounted via
-/// [`crate::mount::mount`]. Textarea handles cursor, scroll, selection
-/// natively. `q` exits, `r` reloads, `w` toggles wrap, Left/Right scroll
-/// horizontally while wrap is off.
+/// How often a static view asks its source whether it changed.
+const STATIC_POLL: Duration = Duration::from_secs(2);
+
+/// What the command line had to say about how sources are shown.
+pub(crate) struct Options {
+    /// `-l`, already known to name a language.
+    pub(crate) language: Option<String>,
+    pub(crate) numbers: bool,
+    pub(crate) use_color: bool,
+    pub(crate) wrap: bool,
+    /// `-w`: the view is live, polled this often.
+    pub(crate) watch: Option<Duration>,
+    pub(crate) listing: listing::Opts,
+}
+
+/// One source on screen, and everything the reader did to it.
 ///
-/// `lang` is `None` when nothing but the content can settle the language
-/// (a command's output with no `-l`); it is then sniffed off the first
-/// load.
-///
-/// `watch` makes the view live: every interval the source is probed and,
-/// unless the probe says nothing changed, loaded again as if `r` had been
-/// pressed. Static, the probe only raises the `M` (modified)
-/// status, and a source without a probe is not touched until `r`.
+/// Live, every interval the source is probed and, unless the probe says
+/// nothing changed, loaded again as if `r` had been pressed. Static, the
+/// probe only raises the `M` (modified) status, and a source without a
+/// probe is not touched until `r`.
 ///
 /// A load may take time (a command runs in the background): the view
 /// paints at once with the `R` status in the header, keeps answering keys,
 /// and shows the result when it lands. One load at a time; a poll or `r`
 /// that finds one in flight does nothing.
-///
-/// `editable` is whether `e` may hand the source to the editor.
-pub(crate) fn run_snapshot(
-    mut source: Source,
+struct View {
+    source: Source,
+    label: String,
+    /// What `e` hands to the editor; only a file has something to open.
+    file: Option<PathBuf>,
+    buf: RcTextBuffer,
+    /// `None` when nothing but the content can settle the language (a
+    /// command's output with no `-l`); it is then sniffed off the first
+    /// load.
     lang: Option<&'static Language>,
-    show_numbers: bool,
-    use_color: bool,
+    numbers: bool,
     wrap: bool,
     watch: Option<Duration>,
-    editable: bool,
-) -> io::Result<Outcome> {
-    use std::ops::ControlFlow;
+    marker: Marker,
+    /// The first load has yet to land; failing, it leaves nothing to show.
+    first_pending: bool,
+    last_poll: Instant,
+    header: String,
+    /// The textarea's top visual row as last painted: what the reader sees
+    /// when they press a key.
+    top_row: CoordType,
+}
 
-    use crate::helpers::{Point, Size};
-    use crate::mount;
+/// What a key asks of the loop around the view.
+enum Step {
+    Stay,
+    Leave(Outcome),
+}
 
-    let buf =
-        TextBuffer::new_rc(false).map_err(|e| io::Error::other(format!("text buffer: {e:?}")))?;
-    let path_label = source.label();
-    let mut lang = lang;
-    {
-        let mut b = buf.borrow_mut();
-        if let Some(lang) = lang {
-            b.set_language(lang);
+impl View {
+    /// Open `spec` and start its first load. A source that cannot be
+    /// started or read at all is an error, as there is nothing to show. One
+    /// that is slow lands later, under the `R` status, and is still the
+    /// first.
+    fn open(spec: SourceSpec, opts: &Options) -> Result<View, String> {
+        let unknown = |name: String| format!("unknown language '{name}'");
+        let lang = match (&spec, opts.language.as_deref()) {
+            // A listing paints its own colours; no language gets a say.
+            (SourceSpec::Dir(_), _) => Some(lsh_defs::PLAIN),
+            (SourceSpec::File(path), name) => Some(resolve_language(path, name).map_err(unknown)?),
+            (_, None) => None,
+            (_, name) => Some(resolve_language_with(None, name, Vec::new).map_err(unknown)?),
+        };
+        // A command is a spawn per poll, not a stat, and so is a listing
+        // (its git column): fifty of these at 50ms would be a core. The
+        // floor is a quarter second, said in the header.
+        let floor = match &spec {
+            SourceSpec::Command(_) | SourceSpec::Dir(_) => Duration::from_millis(250),
+            SourceSpec::File(_) | SourceSpec::Stdin => Duration::ZERO,
+        };
+        let file = match &spec {
+            SourceSpec::File(path) => Some(path.clone()),
+            SourceSpec::Command(_) | SourceSpec::Dir(_) | SourceSpec::Stdin => None,
+        };
+        let buf = TextBuffer::new_rc(false).map_err(|e| format!("text buffer: {e:?}"))?;
+        {
+            let mut b = buf.borrow_mut();
+            if let Some(lang) = lang {
+                b.set_language(lang);
+            }
+            b.set_margin_enabled(opts.numbers);
+            b.set_word_wrap(opts.wrap);
+            b.set_read_only(true);
+            b.set_viewport_is_place(true);
         }
-        b.set_margin_enabled(show_numbers);
-        b.set_word_wrap(wrap);
-        b.set_read_only(true);
-        b.set_viewport_is_place(true);
+        let source = Source::new(spec, opts.listing);
+        let label = source.label();
+        let mut view = View {
+            source,
+            label,
+            file,
+            buf,
+            lang,
+            numbers: opts.numbers,
+            wrap: opts.wrap,
+            watch: opts.watch.map(|w| w.max(floor)),
+            marker: Marker::None,
+            first_pending: true,
+            last_poll: Instant::now(),
+            header: String::new(),
+            top_row: 0,
+        };
+        view.source.start()?;
+        if let Some(load) = view.source.wait_up_to(RUN_GRACE) {
+            view.land(load)?;
+        }
+        view.last_poll = Instant::now();
+        view.refresh_header();
+        Ok(view)
     }
 
-    // The first load. A source that cannot be started or read at all is
-    // an error to exit with, as there is nothing to show. One that is slow
-    // lands later, under the `R` status, and is still the first.
-    let fail = |e: String| io::Error::other(format!("{path_label}: {e}"));
-    source.start().map_err(fail)?;
-    let first = source.wait_up_to(RUN_GRACE);
-    let mut first_pending = first.is_none();
-    let mut first_failed = None;
-    let mut marker = match first {
-        Some(load) => load_into(&buf, load, &mut lang, show_numbers, wrap).map_err(fail)?,
-        None => Marker::None,
-    };
+    /// A landed load into the buffer, and what it had to say into the
+    /// marker. Only the first one is an error when it fails.
+    fn land(&mut self, load: Result<Load, String>) -> Result<(), String> {
+        let landed = load_into(&self.buf, load, &mut self.lang, self.numbers, self.wrap);
+        self.marker = if std::mem::take(&mut self.first_pending) {
+            landed?
+        } else {
+            landed.unwrap_or_else(Marker::Note)
+        };
+        Ok(())
+    }
 
-    let mut wrap = wrap;
-    let mut last_poll = Instant::now();
-    let mut header = snapshot_header(&path_label, &marker, watch, source.is_running(), editable);
-    let poll_interval = watch.unwrap_or(Duration::from_secs(2));
-    let next_wake = |running: bool, last_poll: Instant| {
-        if running { Instant::now() + RUN_POLL } else { last_poll + poll_interval }
-    };
-    let wake_at =
-        std::rc::Rc::new(std::cell::Cell::new(Some(next_wake(source.is_running(), last_poll))));
+    /// Start a load and give it `grace` to land. A source that cannot be
+    /// started is a load that failed.
+    fn reload(&mut self, grace: Duration) -> Result<(), String> {
+        let load = match self.source.start() {
+            Ok(()) => self.source.wait_up_to(grace),
+            Err(note) => Some(Err(note)),
+        };
+        load.map_or(Ok(()), |load| self.land(load))
+    }
 
-    let _session = viewer::ViewerSession::begin(use_color)?;
-    let mut outcome = Outcome::Quit;
-    // The textarea's top visual row as last painted: what the reader sees
-    // when they press a key.
-    let mut top_row: CoordType = 0;
+    /// `body_h` is the height of the text on screen.
+    fn on_key(&mut self, key: ViewerKey, ctx: &mut Context, body_h: CoordType) -> Step {
+        let mut b = self.buf.borrow_mut();
+        match key {
+            ViewerKey::Quit => return Step::Leave(Outcome::Quit),
+            ViewerKey::Edit => {
+                if let Some(path) = &self.file {
+                    let (top, _) = b.resolve_visual_pos(Point { x: 0, y: self.top_row });
+                    return Step::Leave(Outcome::Edit { path: path.clone(), line: top.y });
+                }
+            }
+            ViewerKey::Copy => b.copy(ctx.clipboard_mut()),
+            ViewerKey::SelectAll => b.select_all(),
+            ViewerKey::ToggleWrap => {
+                self.wrap = !self.wrap;
+                // The toggle asks to show the cursor, which here is not
+                // the reader's place: keep the top line on top instead.
+                let (top, _) = b.resolve_visual_pos(Point { x: 0, y: self.top_row });
+                b.set_word_wrap(self.wrap);
+                b.request_top_row(TopRow::At(top));
+                ctx.needs_rerender();
+            }
+            // A load already in flight is the reload; nothing more.
+            ViewerKey::Reload if self.source.is_running() => {}
+            ViewerKey::Reload => {
+                drop(b);
+                // Past the first load, which was in flight until it landed,
+                // a failure is a note.
+                let _ = self.reload(RUN_GRACE);
+                self.last_poll = Instant::now();
+                self.refresh_header();
+                ctx.needs_rerender();
+            }
+            ViewerKey::ScrollLines(d) => b.request_scroll_delta_y(d),
+            ViewerKey::ScrollPages(p) => b.request_scroll_delta_y(p * (body_h - 1).max(1)),
+            ViewerKey::ScrollColumns(d) => b.request_scroll_delta_x(d),
+            ViewerKey::ToTop => {
+                let n = b.visual_line_count();
+                b.request_scroll_delta_y(-n);
+            }
+            ViewerKey::ToBottom => {
+                b.cursor_move_to_logical(Point::MAX);
+                b.request_scroll_to_tail();
+            }
+        }
+        Step::Stay
+    }
 
-    let opts = mount::MountOpts {
+    /// Take in a load that has landed, and poll the source when that is
+    /// due. True if there is something new to paint; an error if the first
+    /// load failed.
+    fn tick(&mut self) -> Result<bool, String> {
+        let mut touched = false;
+
+        // Checked every frame, and frames come every RUN_POLL while a load
+        // is in flight.
+        if let Some(load) = self.source.poll() {
+            self.land(load)?;
+            self.last_poll = Instant::now();
+            touched = true;
+        }
+
+        // The poll, an interval after the last one finished. Live, anything
+        // but a clean "unchanged" is loaded again. Static, the probe only
+        // moves the marker, and a source without one is left alone (there
+        // is nothing cheap to ask it).
+        if !self.source.is_running() && self.last_poll.elapsed() >= self.poll_interval() {
+            let before = self.marker.clone();
+            match (self.watch.is_some(), self.source.probe()) {
+                (true, Probe::Changed | Probe::Unknown) => {
+                    self.reload(Duration::ZERO)?;
+                    touched = true;
+                }
+                (true, Probe::Unchanged) | (false, Probe::Unknown) => {}
+                (false, _) if matches!(self.marker, Marker::Note(_)) => {}
+                (false, Probe::Changed) => self.marker = Marker::Modified,
+                (false, Probe::Unchanged) => self.marker = Marker::None,
+            }
+            touched |= self.marker != before;
+            // Counted from here, or a listing slower than the interval
+            // would find the next poll due in the frame that follows.
+            self.last_poll = Instant::now();
+        }
+
+        if touched {
+            self.refresh_header();
+        }
+        Ok(touched)
+    }
+
+    fn poll_interval(&self) -> Duration {
+        self.watch.unwrap_or(STATIC_POLL)
+    }
+
+    /// When the loop has to wake for [`View::tick`], input or not.
+    fn next_wake(&self) -> Instant {
+        if self.source.is_running() {
+            Instant::now() + RUN_POLL
+        } else {
+            self.last_poll + self.poll_interval()
+        }
+    }
+
+    fn refresh_header(&mut self) {
+        self.header = snapshot_header(
+            &self.label,
+            &self.marker,
+            self.watch,
+            self.source.is_running(),
+            self.file.is_some(),
+        );
+    }
+
+    fn draw(&mut self, ctx: &mut Context, body_h: CoordType) {
+        ctx.label("snapshot-header", &self.header);
+
+        // NB: no `inherit_focus()` -- unfocused textarea suppresses the
+        // terminal cursor. mouse-wheel scroll still works (handled
+        // pre-focus-check in textarea_handle_input).
+        ctx.textarea("snapshot-body", self.buf.clone());
+        self.top_row = ctx.textarea_scroll_offset().y;
+        ctx.attr_intrinsic_size(Size { width: 0, height: body_h });
+    }
+}
+
+/// Show `spec` in the alt screen, mounted via [`crate::mount::mount`],
+/// until the reader leaves it. Textarea handles cursor, scroll, selection
+/// natively.
+pub(crate) fn run(spec: SourceSpec, opts: &Options) -> io::Result<Outcome> {
+    let label = Source::new(spec.clone(), opts.listing).label();
+    let fail = |e: String| io::Error::other(format!("{label}: {e}"));
+    let mut view = View::open(spec, opts).map_err(fail)?;
+
+    let _session = viewer::ViewerSession::begin(opts.use_color)?;
+    let wake_at = Rc::new(Cell::new(Some(view.next_wake())));
+    let mount_opts = mount::MountOpts {
         wake_at: Some(wake_at.clone()),
-        on_probe: Some(reflow_on_ambiguous_width(buf.clone())),
+        on_probe: Some(reflow_on_ambiguous_width(view.buf.clone())),
         ..Default::default()
     };
-    mount::mount(opts, |ctx| -> ControlFlow<()> {
-        // What this frame changed, so the header is rebuilt once at the end.
-        let mut touched = false;
+    let mut outcome = Ok(Outcome::Quit);
+    mount::mount(mount_opts, |ctx| -> ControlFlow<()> {
+        let body_h = (ctx.size().height - 1).max(1);
 
         // Keys are the viewer's, translated to scroll requests here. None
         // reach the textarea: a click focuses it, and a key or text it got
         // would scroll back to the cursor even though the write is refused.
         if let Some(k) = ctx.keyboard_input()
-            && let Some(action) = viewer::classify(k)
+            && let Some(key) = viewer::classify(k)
         {
-            let body_h = (ctx.size().height - 1).max(1) as CoordType;
             ctx.set_input_consumed();
-            match action {
-                ViewerKey::Quit => return ControlFlow::Break(()),
-                ViewerKey::Edit if !editable => {}
-                ViewerKey::Edit => {
-                    let (logical, _) = buf.borrow().resolve_visual_pos(Point { x: 0, y: top_row });
-                    outcome = Outcome::Edit { line: logical.y };
+            match view.on_key(key, ctx, body_h) {
+                Step::Stay => {}
+                Step::Leave(how) => {
+                    outcome = Ok(how);
                     return ControlFlow::Break(());
-                }
-                ViewerKey::Copy => buf.borrow_mut().copy(ctx.clipboard_mut()),
-                ViewerKey::SelectAll => buf.borrow_mut().select_all(),
-                ViewerKey::ToggleWrap => {
-                    wrap = !wrap;
-                    // The toggle asks to show the cursor, which here is not
-                    // the reader's place: keep the top line on top instead.
-                    let mut b = buf.borrow_mut();
-                    let (top, _) = b.resolve_visual_pos(Point { x: 0, y: top_row });
-                    b.set_word_wrap(wrap);
-                    b.request_top_row(TopRow::At(top));
-                    ctx.needs_rerender();
-                }
-                // A load already in flight is the reload; nothing more.
-                ViewerKey::Reload if source.is_running() => {}
-                ViewerKey::Reload => {
-                    if let Some(load) = begin_load(&mut source, RUN_GRACE) {
-                        marker = apply(&buf, load, &mut lang, show_numbers, wrap);
-                    }
-                    last_poll = Instant::now();
-                    touched = true;
-                }
-                ViewerKey::ScrollLines(d) => buf.borrow_mut().request_scroll_delta_y(d),
-                ViewerKey::ScrollPages(p) => {
-                    buf.borrow_mut().request_scroll_delta_y(p * (body_h - 1).max(1));
-                }
-                ViewerKey::ScrollColumns(d) => buf.borrow_mut().request_scroll_delta_x(d),
-                ViewerKey::ToTop => {
-                    let n = buf.borrow().visual_line_count();
-                    buf.borrow_mut().request_scroll_delta_y(-n);
-                }
-                ViewerKey::ToBottom => {
-                    let mut b = buf.borrow_mut();
-                    b.cursor_move_to_logical(Point::MAX);
-                    b.request_scroll_to_tail();
                 }
             }
         }
@@ -196,100 +364,20 @@ pub(crate) fn run_snapshot(
             ctx.set_input_consumed();
         }
 
-        // A load in flight: has it landed? Checked every frame, and frames
-        // come every RUN_POLL while one is out.
-        if let Some(load) = source.poll() {
-            marker = if std::mem::take(&mut first_pending) {
-                match load_into(&buf, load, &mut lang, show_numbers, wrap) {
-                    Ok(marker) => marker,
-                    Err(e) => {
-                        first_failed = Some(e);
-                        return ControlFlow::Break(());
-                    }
-                }
-            } else {
-                apply(&buf, load, &mut lang, show_numbers, wrap)
-            };
-            last_poll = Instant::now();
-            touched = true;
-        }
-
-        // The poll, `poll_interval` after the last one finished. `wake_at`
-        // keeps the loop awake to hit this branch even with no user input.
-        // Live, anything but a clean "unchanged" is loaded again. Static,
-        // the probe only moves the marker, and a source without one is left
-        // alone (there is nothing cheap to ask it).
-        if !source.is_running() && last_poll.elapsed() >= poll_interval {
-            let next = match (watch.is_some(), source.probe()) {
-                (true, Probe::Changed | Probe::Unknown) => {
-                    touched = true;
-                    match begin_load(&mut source, Duration::ZERO) {
-                        Some(load) => apply(&buf, load, &mut lang, show_numbers, wrap),
-                        None => marker.clone(),
-                    }
-                }
-                (true, Probe::Unchanged) | (false, Probe::Unknown) => marker.clone(),
-                (false, probe) => match (&marker, probe) {
-                    (Marker::Note(_), _) => marker.clone(),
-                    (_, Probe::Changed) => Marker::Modified,
-                    (_, Probe::Unchanged) => Marker::None,
-                    (_, Probe::Unknown) => unreachable!("matched above"),
-                },
-            };
-            if next != marker {
-                marker = next;
-                touched = true;
+        match view.tick() {
+            Ok(false) => {}
+            Ok(true) => ctx.needs_rerender(),
+            Err(e) => {
+                outcome = Err(e);
+                return ControlFlow::Break(());
             }
-            // Counted from here, or a listing slower than the interval
-            // would find the next poll due in the frame that follows.
-            last_poll = Instant::now();
         }
+        wake_at.set(Some(view.next_wake()));
 
-        wake_at.set(Some(next_wake(source.is_running(), last_poll)));
-        if touched {
-            header = snapshot_header(&path_label, &marker, watch, source.is_running(), editable);
-            ctx.needs_rerender();
-        }
-
-        let size = ctx.size();
-        ctx.label("snapshot-header", &header);
-
-        // NB: no `inherit_focus()` -- unfocused textarea suppresses the
-        // terminal cursor. mouse-wheel scroll still works (handled
-        // pre-focus-check in textarea_handle_input).
-        ctx.textarea("snapshot-body", buf.clone());
-        top_row = ctx.textarea_scroll_offset().y;
-        let body_h = (size.height - 1).max(1) as CoordType;
-        ctx.attr_intrinsic_size(Size { width: 0, height: body_h });
-
+        view.draw(ctx, body_h);
         ControlFlow::Continue(())
     })?;
-    match first_failed {
-        Some(e) => Err(fail(e)),
-        None => Ok(outcome),
-    }
-}
-
-/// Start a load and give it `grace` to land. `Some` is a result to apply
-/// now; `None` means it is still running. A source that cannot be started
-/// is a result too: the note to show.
-fn begin_load(source: &mut Source, grace: Duration) -> Option<Result<Load, String>> {
-    if let Err(note) = source.start() {
-        return Some(Err(note));
-    }
-    source.wait_up_to(grace)
-}
-
-/// A landed reload into the buffer. A read that fails leaves the buffer
-/// empty and says why in the header.
-fn apply(
-    buf: &RcTextBuffer,
-    load: Result<Load, String>,
-    lang: &mut Option<&'static Language>,
-    show_numbers: bool,
-    wrap: bool,
-) -> Marker {
-    load_into(buf, load, lang, show_numbers, wrap).unwrap_or_else(Marker::Note)
+    outcome.map_err(fail)
 }
 
 /// A landed load into the buffer, keeping the viewport. Returns the
@@ -395,7 +483,7 @@ fn snapshot_header(
 /// The view reads the source into a `TextBuffer` before mounting. `mount`
 /// applies the probed width globally, but already-measured content keeps
 /// its stale wrap points until something recomputes them.
-fn reflow_on_ambiguous_width(buf: RcTextBuffer) -> crate::mount::ProbeCallback {
+fn reflow_on_ambiguous_width(buf: RcTextBuffer) -> mount::ProbeCallback {
     let measured_at = crate::unicode::ambiguous_width();
     Box::new(move |probe| {
         if probe.ambiguous_width as usize != measured_at {
@@ -436,11 +524,23 @@ mod tests {
 
     #[test]
     fn a_failed_read_is_an_error_on_the_first_load_and_a_note_after() {
-        let buf = TextBuffer::new_rc(false).unwrap();
-        let mut lang = None;
-        assert!(load_into(&buf, broken(), &mut lang, false, false).is_err());
-        assert!(load_into(&buf, Err("gone".into()), &mut lang, false, false).is_err());
-        assert!(matches!(apply(&buf, broken(), &mut lang, false, false), Marker::Note(_)));
-        assert!(buf.borrow().is_read_only());
+        let opts = Options {
+            language: None,
+            numbers: false,
+            use_color: false,
+            wrap: false,
+            watch: None,
+            listing: listing::Opts::default(),
+        };
+        let spec = SourceSpec::File(concat!(env!("CARGO_MANIFEST_DIR"), "/Cargo.toml").into());
+        let mut view = View::open(spec, &opts).unwrap();
+        assert!(view.land(broken()).is_ok());
+        assert!(matches!(view.marker, Marker::Note(_)));
+        assert!(view.buf.borrow().is_read_only());
+        for load in [broken(), Err("gone".into())] {
+            view.first_pending = true;
+            assert!(view.land(load).is_err());
+        }
+        assert!(View::open(SourceSpec::File("/nonexistent/x".into()), &opts).is_err());
     }
 }

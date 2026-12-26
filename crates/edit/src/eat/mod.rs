@@ -36,7 +36,6 @@ use std::process::ExitCode;
 use std::time::Duration;
 
 use cli::{Cli, LineRange, parse_cli, parse_line_range, prog_name, resolve_use_color};
-use detect::{resolve_language, resolve_language_with};
 use route::{Env, Plan, SourceSpec};
 
 use crate::helpers::CoordType;
@@ -52,48 +51,19 @@ pub enum Next {
 }
 
 fn run_viewer(spec: SourceSpec, watch: Option<Duration>, cli: &Cli) -> Next {
-    let lang = match &spec {
-        SourceSpec::File(path) => match resolve_language(path, cli.language.as_deref()) {
-            Ok(lang) => Some(lang),
-            Err(name) => return Next::Exit(unknown_language(&name)),
-        },
-        // `-l` or nothing: the output is sniffed once it is there.
-        SourceSpec::Command(_) => match cli.language.as_deref() {
-            Some(name) => match resolve_language_with(None, Some(name), Vec::new) {
-                Ok(lang) => Some(lang),
-                Err(name) => return Next::Exit(unknown_language(&name)),
-            },
-            None => None,
-        },
-        // A listing paints its own colours; no language gets a say.
-        SourceSpec::Dir(_) => Some(lsh_defs::PLAIN),
-        SourceSpec::Stdin => unreachable!("route keeps stdin off the viewer"),
-    };
-    // A command is a spawn per poll, not a stat, and so is a listing (its
-    // git column): fifty of these at 50ms would be a core. The floor is a
-    // quarter second, said in the header.
-    let floor = match &spec {
-        SourceSpec::Command(_) | SourceSpec::Dir(_) => Duration::from_millis(250),
-        SourceSpec::File(_) | SourceSpec::Stdin => Duration::ZERO,
-    };
-    let watch = watch.map(|w| w.max(floor));
-    // Only a file has something for the editor to open.
-    let edit_path = match &spec {
-        SourceSpec::File(path) => Some(path.clone()),
-        SourceSpec::Command(_) | SourceSpec::Dir(_) | SourceSpec::Stdin => None,
-    };
     let use_color = resolve_use_color(cli.color, true);
-    // Tree branches follow the colour choice, as in the stream.
-    let listing = listing::Opts { plain: false, depth: cli.tree.map(|t| t.0), ascii: !use_color };
-    let source = source::Source::new(spec, listing);
-    let wrap = cli.wrap.resolve();
-    let editable = edit_path.is_some();
-    match views::run_snapshot(source, lang, cli.number, use_color, wrap, watch, editable) {
+    let opts = views::Options {
+        language: cli.language.clone(),
+        numbers: cli.number,
+        use_color,
+        wrap: cli.wrap.resolve(),
+        watch,
+        // Tree branches follow the colour choice, as in the stream.
+        listing: listing::Opts { plain: false, depth: cli.tree.map(|t| t.0), ascii: !use_color },
+    };
+    match views::run(spec, &opts) {
         Ok(views::Outcome::Quit) => Next::Exit(ExitCode::SUCCESS),
-        Ok(views::Outcome::Edit { line }) => match edit_path {
-            Some(path) => Next::Edit { path, line },
-            None => unreachable!("the view only offers edit when told the source is editable"),
-        },
+        Ok(views::Outcome::Edit { path, line }) => Next::Edit { path, line },
         Err(e) => {
             eprintln!("{}: {e}", prog_name());
             Next::Exit(ExitCode::FAILURE)
@@ -142,8 +112,7 @@ pub fn main(via_eat_flag: bool) -> Next {
         }
     };
 
-    // An unknown `-l` is refused whatever the plan; the viewer resolves it
-    // again on the way in.
+    // An unknown `-l` is refused whatever the plan.
     if let Some(name) = cli.language.as_deref()
         && lsh_defs::detect::find_language(name).is_none()
     {
