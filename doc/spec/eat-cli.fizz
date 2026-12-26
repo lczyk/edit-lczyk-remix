@@ -162,6 +162,8 @@ transition assertion AfterSeparatorEverythingIsPositional(before, after):   # C4
             and after.number == before.number)
 
 transition assertion WatchTakesADurationOrTheDefault(before, after):   # C2
+    if after.last == '-wn' and before.mode == Mode.OPTS and len(after.argv) > len(before.argv):
+        return after.watch == DEFAULT_MS and not after.want_dur
     if not before.want_dur or (len(after.argv) == len(before.argv) and not after.done):
         return True
     if after.done:
