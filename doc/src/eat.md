@@ -81,10 +81,11 @@ The editor itself only consults `NO_COLOR`, not `FORCE_COLOR`.
 
 ### Paging
 
-`--paging=auto` pages when stdout is a tty and a pager can be found. The pager
-is resolved as `EAT_PAGER`, then `PAGER`, then a `$PATH` walk for `less`. When
-the pager is `less`, `eat` passes `-R` (raw ansi through) and `-F` (quit if the
-content fits one screen), plus a chop flag when `--wrap=never`.
+`--paging=auto` pages when stdout is a tty, a pager can be found and `--plain`
+is not given. The pager is resolved as `EAT_PAGER`, then `PAGER`, then a `$PATH`
+walk for `less`. When the pager is `less`, `eat` passes `-R` (raw ansi through)
+and `-F` (quit if the content fits one screen), plus a chop flag when
+`--wrap=never`.
 
 Paging forces colour on: through the pipe to the pager, the tty check would
 otherwise read false and strip it.

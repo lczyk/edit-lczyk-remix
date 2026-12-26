@@ -137,3 +137,12 @@ def eat_without_arguments_on_a_tty_lists_the_working_directory():
         with Edit(["--eat"], env={"PAGER": "cat"}, cwd=tmp) as ed:
             expect(b"main.rs" in ed.plain, f"expected the listing, got: {ed.plain!r}")
             expect(b"usage:" not in ed.plain, f"printed the short help: {ed.plain!r}")
+
+
+@test
+def eat_plain_on_a_tty_does_not_page():
+    with tempfile.TemporaryDirectory() as tmp:
+        _eat_fixture(tmp)
+        # A pager that prints nothing, so the names only show without it.
+        with Edit(["--eat", "-p", tmp], env={"EAT_PAGER": "false"}) as ed:
+            expect(b"main.rs" in ed.plain, f"the listing went to the pager: {ed.plain!r}")

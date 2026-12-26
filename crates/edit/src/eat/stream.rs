@@ -237,7 +237,7 @@ pub(crate) fn run(sources: &[SourceSpec], cli: &Cli, line_range: Option<LineRang
     let want_page = match cli.paging {
         PagingMode::Always => true,
         PagingMode::Never => false,
-        PagingMode::Auto => stdout_is_tty,
+        PagingMode::Auto => stdout_is_tty && !plain,
     };
     let pager_path = if want_page { resolve_pager() } else { None };
     let use_color = match cli.color {
