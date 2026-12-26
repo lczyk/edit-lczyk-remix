@@ -90,17 +90,17 @@ def eat_tree_lists_each_directory_under_its_row():
         # they are the tree, and off a tty they are ascii like the gutter.
         rc, out = _run_cli(["--eat", "-p", "-T", tmp])
         expect(rc == 0, f"expected success, got {rc}: {out!r}")
-        expect(out == b"|-- sub/deep/\n|   `-- x.rs\n|-- .dotfile\n`-- main.rs\n",
+        expect(out == b"sub/deep/\n`-- x.rs\n.dotfile\nmain.rs\n",
                f"unexpected tree: {out!r}")
         rc, out = _run_cli(["--eat", "-p", "-T", "1", tmp])
         expect(out == b"sub/deep/\n.dotfile\nmain.rs\n", f"one level is the flat listing: {out!r}")
         rc, out = _run_cli(["--eat", "--color", "never", "-T2", tmp])
-        expect(out == b"   - |-- sub/deep/\n   0 |   `-- x.rs\n   3 |-- .dotfile\n1.2k `-- main.rs\n",
+        expect(out == b"   - sub/deep/\n   0 `-- x.rs\n   3 .dotfile\n1.2k main.rs\n",
                f"unexpected tree: {out!r}")
         rc, out = _run_cli(["--eat", "--color", "always", "-p", "--tree=1", tmp])
         expect(out == b"sub/deep/\n.dotfile\nmain.rs\n", f"a one-level tree has no branches: {out!r}")
         rc, out = _run_cli(["--eat", "--color", "always", "-p", "-T", tmp])
-        expect(out.startswith("\u251c\u2500\u2500 sub/deep/\n\u2502   \u2514".encode()),
+        expect(out.startswith("sub/deep/\n\u2514\u2500\u2500 x.rs\n".encode()),
                f"colour draws box branches: {out!r}")
 
 

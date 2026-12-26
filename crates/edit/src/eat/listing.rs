@@ -9,7 +9,7 @@
 //! is shown with it, `foo/bar/`, down to the first that isn't.
 //!
 //! With a depth ([`Opts::depth`]) the listing is a tree: each directory's
-//! entries follow it, indented under branch glyphs in the name column,
+//! entries follow it, hung off branch glyphs in the name column,
 //! `.git` and git-ignored directories shown but not entered.
 //!
 //! A row is text plus the spans to colour it ([`Row`]); the sink decides
@@ -154,9 +154,8 @@ struct Entry {
     /// The path of the directory this entry sits in, below the listed
     /// one, `/`-joined and empty at the top; set by the walk.
     parent: String,
-    /// Tree position: how deep, and for this entry and each ancestor
+    /// Tree position: for this entry and each ancestor below the top level,
     /// whether it is the last of its siblings (which draws the branch).
-    depth: usize,
     last: Vec<bool>,
 }
 
@@ -187,9 +186,9 @@ impl Entry {
         path
     }
 
-    /// The branch glyphs before the name: one column per level, a bar
-    /// where an ancestor has siblings still to come, a tee or a corner
-    /// for the entry itself.
+    /// The branch glyphs before the name: one column per level below the
+    /// top, which has none, a bar where an ancestor has siblings still to
+    /// come, a tee or a corner for the entry itself.
     fn branches(&self, ascii: bool) -> String {
         let mut out = String::new();
         for (i, &last) in self.last.iter().enumerate() {
@@ -277,7 +276,7 @@ pub(crate) fn render(dir: &Path, opts: Opts) -> io::Result<Vec<Row>> {
 
 /// The entries of `dir` (at `parent` below the listed directory), sorted,
 /// each followed by its own entries while `levels` allows. `last` is the
-/// tree position being built; a tree of one level has no branches at all.
+/// tree position being built, empty at the top level.
 fn walk(
     dir: &Path,
     parent: &str,
@@ -291,8 +290,8 @@ fn walk(
     let count = entries.len();
     for (i, mut e) in entries.into_iter().enumerate() {
         e.parent = parent.to_string();
-        e.depth = last.len();
-        if levels > 1 || !last.is_empty() {
+        let nested = !parent.is_empty();
+        if nested {
             last.push(i + 1 == count);
             e.last = last.clone();
         }
@@ -306,7 +305,7 @@ fn walk(
             // An unreadable subdirectory ends its branch, not the listing.
             let _ = walk(&sub, &sub_parent, last, levels - 1, ignored, out);
         }
-        if !last.is_empty() {
+        if nested {
             last.pop();
         }
     }
@@ -347,7 +346,6 @@ fn read_entry(dirent: io::Result<fs::DirEntry>) -> io::Result<Entry> {
         size: meta.len(),
         chain,
         parent: String::new(),
-        depth: 0,
         last: Vec::new(),
     })
 }
@@ -756,39 +754,39 @@ mod tests {
         assert_eq!(
             tree(&dir, usize::MAX),
             [
-                "|-- .git/",
-                "|-- one/two/",
-                "|   `-- x.txt",
-                "|-- src/",
-                "|   |-- inner/",
-                "|   |   `-- deep.rs",
-                "|   |-- lib.rs",
-                "|   `-- main.rs",
-                "`-- Cargo.toml",
+                ".git/",
+                "one/two/",
+                "`-- x.txt",
+                "src/",
+                "|-- inner/",
+                "|   `-- deep.rs",
+                "|-- lib.rs",
+                "`-- main.rs",
+                "Cargo.toml",
             ]
         );
         // two levels stop under src; the chain counts as one row.
         assert_eq!(
             tree(&dir, 2),
             [
-                "|-- .git/",
-                "|-- one/two/",
-                "|   `-- x.txt",
-                "|-- src/",
-                "|   |-- inner/",
-                "|   |-- lib.rs",
-                "|   `-- main.rs",
-                "`-- Cargo.toml"
+                ".git/",
+                "one/two/",
+                "`-- x.txt",
+                "src/",
+                "|-- inner/",
+                "|-- lib.rs",
+                "`-- main.rs",
+                "Cargo.toml"
             ]
         );
-        let unicode = Opts { plain: true, depth: Some(2), ascii: false };
+        let unicode = Opts { plain: true, depth: Some(3), ascii: false };
         let rows: Vec<String> =
             render(&dir, unicode).unwrap().into_iter().map(|r| r.text).collect();
-        assert_eq!(rows[0], "\u{251c}\u{2500}\u{2500} .git/");
-        assert_eq!(rows[2], "\u{2502}   \u{2514}\u{2500}\u{2500} x.txt");
+        assert_eq!(rows[4], "\u{251c}\u{2500}\u{2500} inner/");
+        assert_eq!(rows[5], "\u{2502}   \u{2514}\u{2500}\u{2500} deep.rs");
         // the full row keeps the columns in front of the branches.
         let full = render(&dir, Opts { plain: false, ..unicode }).unwrap();
-        assert_eq!(full[2].text, "   0 \u{2502}   \u{2514}\u{2500}\u{2500} x.txt");
+        assert_eq!(full[5].text, "   0 \u{2502}   \u{2514}\u{2500}\u{2500} deep.rs");
         fs::remove_dir_all(&dir).unwrap();
     }
 
@@ -807,7 +805,7 @@ mod tests {
         fs::write(dir.join("src/lib.rs"), "").unwrap();
         assert_eq!(
             tree(&dir, usize::MAX),
-            ["|-- .git/", "|-- src/", "|   `-- lib.rs", "|-- target/", "`-- .gitignore"]
+            [".git/", "src/", "`-- lib.rs", "target/", ".gitignore"]
         );
         fs::remove_dir_all(&dir).unwrap();
     }
@@ -870,7 +868,7 @@ mod tests {
     fn a_chain_ends_before_a_git_directory() {
         let dir = scratch_dir("chain-git");
         fs::create_dir_all(dir.join("fresh/.git/objects")).unwrap();
-        assert_eq!(tree(&dir, usize::MAX), ["`-- fresh/", "    `-- .git/"]);
+        assert_eq!(tree(&dir, usize::MAX), ["fresh/", "`-- .git/"]);
         fs::remove_dir_all(&dir).unwrap();
     }
 
