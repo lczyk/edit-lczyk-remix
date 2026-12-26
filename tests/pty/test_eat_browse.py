@@ -124,6 +124,21 @@ def coming_back_keeps_the_scroll_and_a_file_opens_at_its_top():
 
 
 @test
+def rewrapping_keeps_the_selection_on_screen():
+    # Each name takes three rows wrapped, so the ones above the selected one
+    # push it off the bottom unless the listing scrolls after them.
+    with tempfile.TemporaryDirectory() as d:
+        _tree(d, ["%02d" % i + "y" * 120 for i in range(12)])
+        with _browse(d, ["-w", "300ms", "--wrap", "never"], rows=10) as ed:
+            _wait(ed, lambda: re.search(rb"00y+<", _frame(ed)), "no listing")
+            for _ in range(8):
+                ed.send(DOWN)
+            _wait(ed, lambda: re.search(rb"08y+<", _frame(ed)), "row 08 is not selected")
+            ed.send(b"w")
+            _wait(ed, lambda: re.search(rb"08y+ *<", _frame(ed)), "wrapping hid the selection")
+
+
+@test
 def rows_coming_and_going_leave_the_selection_on_its_file():
     with tempfile.TemporaryDirectory() as d:
         _tree(d, ["b.txt", "c.txt", "d.txt"])

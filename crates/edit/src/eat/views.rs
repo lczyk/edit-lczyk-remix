@@ -131,6 +131,10 @@ struct View {
     body_h: CoordType,
     /// The selection was moved, and has to be on screen in the next frame.
     revealing: bool,
+    /// What the rows were laid out for in the last frame, and whether the
+    /// selected one was on screen.
+    laid_out: (CoordType, CoordType, bool),
+    selection_shown: bool,
 }
 
 /// A listing's entries, in row order, and which one is selected.
@@ -246,6 +250,8 @@ impl View {
             offset: Point::default(),
             body_h: 0,
             revealing: false,
+            laid_out: Default::default(),
+            selection_shown: false,
         };
         view.source.start()?;
         if let Some(load) = view.source.wait_up_to(grace) {
@@ -521,16 +527,29 @@ impl View {
         self.offset = ctx.textarea_scroll_offset();
         ctx.attr_intrinsic_size(Size { width: 0, height: self.body_h });
 
-        if std::mem::take(&mut self.revealing)
-            && let Some(rows) = self.buf.borrow().marked_rows()
-        {
+        let (rows, laid_out) = {
+            let b = self.buf.borrow();
+            (b.marked_rows(), (b.width(), self.body_h, self.wrap))
+        };
+        let Some(rows) = rows else { return };
+        let shown = (0..self.body_h).contains(&(rows.start - self.offset.y));
+        if std::mem::take(&mut self.revealing) {
             crate::sanity_check!(
                 a_moved_selection_is_on_screen,
-                (0..self.body_h).contains(&(rows.start - self.offset.y)),
+                shown,
                 "rows={rows:?} offset={} body_h={}",
                 self.offset.y,
                 self.body_h
             );
+        }
+        // Rewrapped, or in a lower window, the rows above the selected one
+        // can push it off.
+        let relaid = std::mem::replace(&mut self.laid_out, laid_out) != laid_out;
+        if relaid && self.selection_shown && !shown {
+            self.select(0);
+            ctx.needs_rerender();
+        } else {
+            self.selection_shown = shown;
         }
     }
 }
