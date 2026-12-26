@@ -36,7 +36,7 @@ Use `-` to name stdin explicitly.
 ## Options
 
 ```
--l, --language <LANG>   override syntax detection (needed for stdin without a shebang)
+-l, --language <LANG>   override syntax detection
 -p, --plain             no highlighting, decorations, or paging
 -n, --number            show line numbers
     --line-range <R>    N | N: | :M | N:M
@@ -51,8 +51,8 @@ Use `-` to name stdin explicitly.
 ```
 
 Short options combine, each with its value: `-wT`, `-pn`, `-w2sT`, `-T2w`. An
-option whose value may be left out takes the number (and unit) right behind it,
-and only the last one looks at the next token, so `-Tw 2s` is a two-second
+option whose value may be left out takes as much of what is right behind it as
+parses, and only the last one looks at the next token, so `-Tw 2s` is a two-second
 watch and `-wT 2` a two-level tree. An option given twice takes its last value.
 
 Language detection order: `-l` override, then path/filename globs (a glob
@@ -138,7 +138,7 @@ eat -w 2s .                        # the listing, git column included
 
 The optional value accepts `500ms`, `30s`, `1m`, `1.5s`, or a bare number
 meaning seconds. Bare `-w` polls every second, or every
-`EAT_WATCH_INTERVAL_MS` milliseconds when that is set. Intervals below 50 ms
+`EAT_WATCH_INTERVAL_MS` milliseconds when that is a positive number. Intervals below 50 ms
 are clamped, and a command or a directory is polled no faster than every
 250 ms, since each poll is a spawn (`git status`, for a directory inside a
 repository). The header says `live 500ms` while it is on. A command slower
