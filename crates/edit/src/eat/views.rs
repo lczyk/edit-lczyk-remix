@@ -62,6 +62,11 @@ const RUN_POLL: Duration = Duration::from_millis(100);
 /// shows the `R` status: a `cat` lands inside this and never flashes.
 const RUN_GRACE: Duration = Duration::from_millis(40);
 
+/// The same for a directory about to be shown for the first time: there is
+/// nothing to look at meanwhile, and its git column takes longer than a
+/// [`RUN_GRACE`] in any repository of some size.
+const LISTING_GRACE: Duration = Duration::from_millis(400);
+
 /// How often a static view asks its source whether it changed.
 const STATIC_POLL: Duration = Duration::from_secs(2);
 
@@ -86,7 +91,7 @@ pub(crate) struct Options {
 /// probe only raises the `M` (modified) status, and a source without a
 /// probe is not touched until `r`.
 ///
-/// A load may take time (a command runs in the background): the view
+/// A load may take time (commands and listings run in the background): the view
 /// paints at once with the `R` status in the header, keeps answering keys,
 /// and shows the result when it lands. One load at a time; a poll or `r`
 /// that finds one in flight does nothing.
@@ -141,6 +146,10 @@ impl View {
             SourceSpec::Command(_) | SourceSpec::Dir(_) => Duration::from_millis(250),
             SourceSpec::File(_) | SourceSpec::Stdin => Duration::ZERO,
         };
+        let grace = match &spec {
+            SourceSpec::Dir(_) => LISTING_GRACE,
+            _ => RUN_GRACE,
+        };
         let file = match &spec {
             SourceSpec::File(path) => Some(path.clone()),
             SourceSpec::Command(_) | SourceSpec::Dir(_) | SourceSpec::Stdin => None,
@@ -175,7 +184,7 @@ impl View {
             top_row: 0,
         };
         view.source.start()?;
-        if let Some(load) = view.source.wait_up_to(RUN_GRACE) {
+        if let Some(load) = view.source.wait_up_to(grace) {
             view.land(load)?;
         }
         view.polled();

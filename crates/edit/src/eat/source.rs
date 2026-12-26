@@ -2,8 +2,8 @@
 //! or a directory listing. A [`Source`] is built from a [`SourceSpec`] and
 //! produces a [`Load`] on request. The stream asks once and waits
 //! ([`Source::load`]); the viewer starts a load and polls for it
-//! ([`Source::start`] / [`Source::poll`]), so a slow command never holds
-//! up the screen, and asks [`Source::probe`] between loads whether there
+//! ([`Source::start`] / [`Source::poll`]), so a slow command or listing
+//! never holds up the screen, and asks [`Source::probe`] between loads whether there
 //! is anything new to fetch.
 //!
 //! Nothing here knows about a text buffer or a terminal: content comes
@@ -13,6 +13,7 @@
 use std::io::{self, BufRead as _, BufReader, Read};
 use std::path::{Path, PathBuf};
 use std::process::ExitStatus;
+use std::thread::JoinHandle;
 use std::time::Duration;
 
 use crate::watch::FileStat;
@@ -47,6 +48,7 @@ enum Kind {
         opts: listing::Opts,
         /// The previous listing, so the same rows again are `Unchanged`.
         last: Option<Vec<Row>>,
+        run: Option<JoinHandle<io::Result<Vec<Row>>>>,
     },
 }
 
@@ -122,7 +124,7 @@ impl Source {
             SourceSpec::File(path) => Kind::File { path, stat: None },
             SourceSpec::Stdin => Kind::Stdin,
             SourceSpec::Command(argv) => Kind::Command { argv, last: None, run: None },
-            SourceSpec::Dir(path) => Kind::Dir { path, opts: listing, last: None },
+            SourceSpec::Dir(path) => Kind::Dir { path, opts: listing, last: None, run: None },
         };
         Source { kind, ready: None }
     }
@@ -146,7 +148,7 @@ impl Source {
 
     /// Whether a load is in flight.
     pub(crate) fn is_running(&self) -> bool {
-        matches!(&self.kind, Kind::Command { run: Some(_), .. })
+        matches!(&self.kind, Kind::Command { run: Some(_), .. } | Kind::Dir { run: Some(_), .. })
     }
 
     /// Has the source changed since it was last loaded? A file compares
@@ -175,9 +177,11 @@ impl Source {
         }
     }
 
-    /// Begin a load. A command is spawned and lands through [`poll`]; every
-    /// other kind is read here and handed back by the next `poll`. `Err` is
-    /// a spawn failure. A command already running is left to finish.
+    /// Begin a load. A command is spawned, and a directory, whose git
+    /// column is one too, is listed on a thread; both land through
+    /// [`poll`]. Every other kind is read here and handed back by the next
+    /// `poll`. `Err` is a spawn failure. A load already running is left to
+    /// finish.
     ///
     /// [`poll`]: Source::poll
     pub(crate) fn start(&mut self) -> Result<(), String> {
@@ -185,6 +189,13 @@ impl Source {
             Kind::Command { argv, run, .. } => {
                 if run.is_none() {
                     *run = Some(exec::start(argv).map_err(|e| e.to_string())?);
+                }
+                Ok(())
+            }
+            Kind::Dir { path, opts, run, .. } => {
+                if run.is_none() {
+                    let (path, opts) = (path.clone(), *opts);
+                    *run = Some(std::thread::spawn(move || listing::render(&path, opts)));
                 }
                 Ok(())
             }
@@ -207,11 +218,16 @@ impl Source {
                 *run = None;
                 Some(out.map(|out| finish_command(out, last)))
             }
+            Kind::Dir { run, last, .. } => {
+                let rows = run.take_if(|run| run.is_finished())?.join();
+                let rows = rows.unwrap_or_else(|_| Err(io::Error::other("the listing failed")));
+                Some(rows.map(|rows| finish_listing(rows, last)).map_err(|e| e.to_string()))
+            }
             _ => self.ready.take(),
         }
     }
 
-    /// [`poll`], giving a command up to `grace` to return first, so a quick
+    /// [`poll`], giving a load up to `grace` to finish first, so a quick
     /// one lands before the next paint. A synchronous kind lands at once.
     ///
     /// [`poll`]: Source::poll
@@ -241,18 +257,24 @@ impl Source {
             Kind::Stdin => {
                 Content::Reader { reader: Box::new(io::stdin().lock()), size_hint: None }
             }
-            Kind::Dir { path, opts, last } => {
+            Kind::Dir { path, opts, last, .. } => {
                 let rows = listing::render(path, *opts).map_err(|e| e.to_string())?;
-                if last.as_ref() == Some(&rows) {
-                    return Ok(Load::Unchanged(None));
-                }
-                *last = Some(rows.clone());
-                Content::Rows(rows)
+                return Ok(finish_listing(rows, last));
             }
             Kind::Command { .. } => unreachable!("a command is loaded through its run"),
         };
         Ok(Load::New(Snapshot { content, failure: None }))
     }
+}
+
+/// A listing into a load, `Unchanged` when it has the same rows as last
+/// time.
+fn finish_listing(rows: Vec<Row>, last: &mut Option<Vec<Row>>) -> Load {
+    if last.as_ref() == Some(&rows) {
+        return Load::Unchanged(None);
+    }
+    *last = Some(rows.clone());
+    Load::New(Snapshot { content: Content::Rows(rows), failure: None })
 }
 
 /// A returned command into a load. A failure without output is not a
@@ -416,7 +438,18 @@ mod tests {
         std::fs::write(dir.join("b.rs"), "").unwrap();
         let Ok(Load::New(snap)) = source.load() else { panic!("a new entry is a new listing") };
         assert_eq!(snap.content.lines().unwrap(), ["sub/", "a.rs", "b.rs"]);
+        // started rather than loaded, it lands through a poll.
+        std::fs::write(dir.join("c.rs"), "").unwrap();
+        source.start().unwrap();
+        assert!(source.is_running());
+        let Some(Ok(Load::New(snap))) = source.wait_up_to(Duration::from_secs(5)) else {
+            panic!("a listing lands within 5s")
+        };
+        assert!(!source.is_running());
+        assert_eq!(snap.content.lines().unwrap(), ["sub/", "a.rs", "b.rs", "c.rs"]);
         std::fs::remove_dir_all(&dir).unwrap();
         assert!(source.load().is_err());
+        source.start().unwrap();
+        assert!(matches!(source.wait_up_to(Duration::from_secs(5)), Some(Err(_))));
     }
 }

@@ -84,7 +84,8 @@ action_options:
 #   (diff, grep) is loaded, and the marker notes the exit code anyway.
 #   that is a load with a note, not an error; the invariants are unchanged.
 # - a command is not a file: it has no cheap "did it change" probe, so a
-#   load is a run that takes time. the run is modelled as Tick (or r)
+#   load is a run that takes time. a directory is a command here, listed on
+#   a thread and asking git as it goes. the run is modelled as Tick (or r)
 #   starting it and a fair Finish returning with what the source was at
 #   that moment. while a run is in flight the viewer keeps answering keys
 #   and ticks; a tick does not start a second run (R10). R5's "modified"
