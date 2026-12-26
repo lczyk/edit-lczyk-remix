@@ -179,7 +179,10 @@ vi aliases mirror `less`.
 
 | keys | action |
 |---|---|
-| `q`, `Escape`, `Ctrl+Q`, `Ctrl+W` | quit |
+| `q`, `Ctrl+Q`, `Ctrl+W` | quit |
+| `Escape` | back to the listing the view was opened from, or quit |
+| `Backspace` | the same, without the quitting |
+| `Enter` | open the selected row (listings only) |
 | `j` / `k`, `Down` / `Up` | scroll a line |
 | `PageDown` / `PageUp` | scroll a page |
 | `h` / `l`, `Left` / `Right` | scroll horizontally |
@@ -188,9 +191,12 @@ vi aliases mirror `less`.
 | `w` | toggle word wrap |
 | `W` | turn the live view on or off, see [Live mode](#live-mode) |
 | `r` | load the source again: re-read the file, re-run the command, or list the directory again |
-| `e` | open the file in the editor, at the line on the top row (files only) |
+| `e` | open the file in the editor, at the line on the top row; in a listing, the selected file |
 | `Cmd+C` / `Ctrl+C` | copy the selection |
 | `Cmd+A` / `Ctrl+A` | select all |
+
+In a listing the keys that scroll up and down move the selected row instead,
+see [Browsing](#browsing).
 
 The primary modifier is `Cmd` on macOS and `Ctrl` elsewhere, same as the
 editor -- see [Terminal Keyboard](./terminal-keyboard.md) if a chord doesn't
@@ -268,8 +274,29 @@ sees them; a terminal gets box drawing):
   names with no shape. Like the gutter, they are box drawing with colour
   and `|--`, `` `-- ``, `|` without (`--color never`, a pipe).
 
-`-w -T DIR` watches the tree like a flat listing: the whole tree is listed
+`-wT DIR` watches the tree like a flat listing: the whole tree is listed
 again every interval and reloaded when it differs.
+
+### Browsing
+
+A listing in the viewer (`-w`, with or without `-T`) has one row selected. It
+is shaded, or marked with a `<` on its right edge without colour. The arrows,
+paging keys, `Home` and `End` move it, and the listing scrolls to keep it on
+screen. The mouse wheel scrolls without moving it.
+
+- `Enter` opens the row as a view of its own over the listing: a file, or
+  another listing for a directory. It starts out wrapped and live as the
+  listing is, so from `eat -wT` a file is watched from the start. `W` and `w`
+  then apply to that view alone.
+- `Escape` or `Backspace` goes back to the listing, on the same row and at the
+  same scroll. It is not polled while something is open over it, and catches up
+  on the way back if it is live.
+- `e` opens the selected file in the editor.
+- The selection belongs to the entry, not the row number: files coming and
+  going above it move it along. If the entry goes away, the row that took its
+  place is selected.
+- A pipe, a socket or a device is not opened, since reading one may never end.
+  The header says why, as it does for a file that cannot be read.
 
 ## Multi-file output
 
