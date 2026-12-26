@@ -92,9 +92,9 @@ def right_and_left_open_and_close_a_directory_in_place():
                 (LEFT, "sub/", 0),
             ]:
                 ed.send(key)
-                _wait(ed, lambda: _selected(ed) == [want], f"{key!r} did not get to {want}")
-                rows = len(re.findall(rb"\|-- |`-- ", _frame(ed)))
-                expect(rows == shown, f"{key!r} at {want}: {rows} rows below, want {shown}")
+                _wait(ed, lambda: _selected(ed) == [want]
+                      and len(re.findall(rb"\|-- |`-- ", _frame(ed))) == shown,
+                      f"{key!r} did not get to {want} with {shown} rows below")
 
 
 @test
