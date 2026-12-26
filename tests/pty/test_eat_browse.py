@@ -203,6 +203,31 @@ def a_live_listing_catches_up_on_the_way_back():
 
 
 @test
+def rewrapping_keeps_all_of_the_selected_row_on_screen():
+    # On the bottom row, the size column alone stays when the name wraps.
+    with tempfile.TemporaryDirectory() as d:
+        _tree(d, ["%02d" % i + "y" * 60 for i in range(12)])
+        with _browse(d, ["-w", "300ms", "--wrap", "never"], rows=5) as ed:
+            _wait(ed, lambda: re.search(rb"00y+<", _frame(ed)), "no listing")
+            for _ in range(3):
+                ed.send(DOWN)
+            _wait(ed, lambda: re.search(rb"03y+<", _frame(ed)), "row 03 is not selected")
+            ed.send(b"w")
+            _wait(ed, lambda: re.search(rb"03y+.*<.*y+ *<", _frame(ed), re.S), "half a row")
+
+
+@test
+def an_unreadable_file_is_not_handed_to_the_editor():
+    with tempfile.TemporaryDirectory() as d:
+        _tree(d, ["a.txt"])
+        os.chmod(os.path.join(d, "a.txt"), 0)
+        with _browse(d) as ed:
+            _wait(ed, lambda: b"a.txt" in _frame(ed), "no listing")
+            ed.send(b"e")
+            _wait(ed, lambda: b"[a.txt: Permission denied" in ed.screen(), "no reason")
+
+
+@test
 def rows_coming_and_going_leave_the_selection_on_its_file():
     with tempfile.TemporaryDirectory() as d:
         _tree(d, ["b.txt", "c.txt", "d.txt"])

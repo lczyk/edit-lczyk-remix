@@ -18,7 +18,7 @@
 
 use std::cell::Cell;
 use std::io;
-use std::ops::ControlFlow;
+use std::ops::{ControlFlow, Range};
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::time::{Duration, Instant};
@@ -181,6 +181,8 @@ fn spec_of(path: &Path) -> io::Result<SourceSpec> {
     if meta.is_dir() {
         Ok(SourceSpec::Dir(path))
     } else if meta.is_file() {
+        // Refused here if it can't be read, before `e` leaves for the editor.
+        std::fs::File::open(&path)?;
         Ok(SourceSpec::File(path))
     } else {
         Err(io::Error::other("not a regular file"))
@@ -273,6 +275,9 @@ impl View {
         };
         let before = self.buf.borrow().marked_rows();
         let landed = load_into(&self.buf, load, &mut self.lang, self.numbers, self.wrap);
+        if landed.is_err() {
+            self.source.forget();
+        }
         self.marker = if std::mem::take(&mut self.first_pending) {
             landed?
         } else {
@@ -299,6 +304,12 @@ impl View {
         self.buf.borrow_mut().set_marked_line(line.map(|at| at as CoordType));
     }
 
+    /// The scroll offset nearest to the current one that has all of `rows`
+    /// on screen, or the top of them if they are taller than that.
+    fn offset_showing(&self, rows: &Range<CoordType>) -> CoordType {
+        self.offset.y.clamp((rows.end - self.body_h).min(rows.start), rows.start)
+    }
+
     /// Move a listing's selection and scroll just far enough to show it.
     /// False if there is none to move.
     fn select(&mut self, by: CoordType) -> bool {
@@ -307,10 +318,7 @@ impl View {
         self.mark_selected();
         let mut b = self.buf.borrow_mut();
         if let Some(marked) = b.marked_rows() {
-            // A row taller than the screen shows its top.
-            let lowest = marked.start;
-            let highest = (marked.end - self.body_h).min(lowest);
-            let top = self.offset.y.clamp(highest, lowest);
+            let top = self.offset_showing(&marked);
             b.request_scroll_delta_y(top - self.offset.y);
             self.offset.y = top;
             self.revealing = true;
@@ -545,7 +553,7 @@ impl View {
             self.revealing = false;
             return;
         };
-        let shown = (0..self.body_h).contains(&(rows.start - self.offset.y));
+        let shown = self.offset_showing(&rows) == self.offset.y;
         // Rewrapped, or in a lower window, the rows above the selected one
         // can push it off.
         let relaid = std::mem::replace(&mut self.laid_out, laid_out) != laid_out;
@@ -604,8 +612,9 @@ impl Stack {
         let Some(mut view) = self.under.pop() else { return false };
         view.show(self.top.offset.x);
         // From before it was covered, so what it brings may be old.
-        view.source.forget_listing();
+        view.source.forget();
         view.next_poll = Instant::now();
+        view.refresh_header();
         self.left = Some(std::mem::replace(&mut self.top, view));
         true
     }
@@ -934,12 +943,17 @@ mod tests {
         assert_eq!(views.top.rows.as_ref().unwrap().selected(), Some(&dir.join("sock")));
         assert_eq!((views.top.buf.borrow().marked_rows(), views.top.offset.y), (Some(2..3), 1));
 
+        // covered with a listing in flight, which is dropped on the way back.
+        views.top.source.start().unwrap();
+        views.top.refresh_header();
+        assert!(views.top.header.contains("R; "), "{}", views.top.header);
         views.open(&dir.join("sub"), &opts);
         views.open(&dir.join("sub/f.txt"), &opts);
         assert_eq!((views.under.len(), text(&views.top).as_str()), (2, "hello\n"));
         assert!(views.top.live && views.top.nested, "live as the listing it came from");
         assert!(views.back() && views.back());
         assert_eq!(views.top.label, dir.display().to_string());
+        assert!(!views.top.header.contains("R; "), "{}", views.top.header);
 
         // reading a socket or a pipe may never end, and "gone" has no end at all.
         for name in ["sock", "gone"] {

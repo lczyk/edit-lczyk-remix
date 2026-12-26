@@ -208,10 +208,13 @@ impl Source {
         }
     }
 
-    /// Leave a listing in flight to finish by itself, unread.
-    pub(crate) fn forget_listing(&mut self) {
-        if let Kind::Dir { run, .. } = &mut self.kind {
-            *run = None;
+    /// Have the next poll load again: a file's stat is dropped, and a
+    /// listing in flight is left to finish by itself, unread.
+    pub(crate) fn forget(&mut self) {
+        match &mut self.kind {
+            Kind::File { stat, .. } => *stat = None,
+            Kind::Dir { run, .. } => *run = None,
+            Kind::Stdin | Kind::Command { .. } => {}
         }
     }
 
