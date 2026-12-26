@@ -120,8 +120,7 @@ struct View {
     file: Option<PathBuf>,
     /// What the rows stand for when the source is a directory.
     rows: Option<Rows>,
-    /// Opened from another view, which `Esc` goes back to.
-    nested: bool,
+    opened: Opened,
     /// Why the selected row could not be opened, until another key.
     refused: Option<String>,
     buf: RcTextBuffer,
@@ -149,6 +148,15 @@ struct View {
     /// selected one was on screen.
     laid_out: (CoordType, CoordType, bool),
     selection_shown: bool,
+}
+
+/// How the reader got to a view, which settles how they leave it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Opened {
+    /// From the command line. There is nothing to go back to.
+    First,
+    /// With Enter, over the listing.
+    Entered,
 }
 
 /// A listing's entries, in row order, and which one is selected.
@@ -272,7 +280,7 @@ impl View {
             label,
             file,
             rows,
-            nested: false,
+            opened: Opened::First,
             refused: None,
             buf,
             lang,
@@ -471,8 +479,8 @@ impl View {
         let mut b = self.buf.borrow_mut();
         match key {
             ViewerKey::Quit => return Step::Leave(Outcome::Quit),
-            ViewerKey::Escape if !self.nested => return Step::Leave(Outcome::Quit),
-            ViewerKey::Back if !self.nested => {}
+            ViewerKey::Escape if self.opened == Opened::First => return Step::Leave(Outcome::Quit),
+            ViewerKey::Back if self.opened == Opened::First => {}
             ViewerKey::Escape | ViewerKey::Back => return Step::Back,
             ViewerKey::Open => {
                 if let Some(path) = selected {
@@ -631,7 +639,7 @@ impl View {
         for (there, key, what) in [
             (true, "q", "quit"),
             (true, "R", &*live),
-            (self.nested, "esc", "back"),
+            (self.opened != Opened::First, "esc", "back"),
             (listing, "enter", "open"),
             (listing, "left/right", "fold"),
             (listing || self.file.is_some(), "e", "edit"),
@@ -666,9 +674,7 @@ impl View {
         ctx.styled_label_end();
     }
 
-    fn draw(&mut self, ctx: &mut Context) {
-        self.draw_header(ctx);
-
+    fn draw_body(&mut self, ctx: &mut Context) {
         // NB: no `inherit_focus()` -- unfocused textarea suppresses the
         // terminal cursor. mouse-wheel scroll still works (handled
         // pre-focus-check in textarea_handle_input).
@@ -729,7 +735,7 @@ impl Stack {
             spec_of(path).map_err(|e| e.to_string()).and_then(|spec| View::open(spec, &opts));
         match opened {
             Ok(mut view) => {
-                view.nested = true;
+                view.opened = Opened::Entered;
                 view.refresh_header();
                 view.show(self.top.offset.x);
                 self.under.push(std::mem::replace(&mut self.top, view));
@@ -753,6 +759,19 @@ impl Stack {
         view.refresh_header();
         self.left = Some(std::mem::replace(&mut self.top, view));
         true
+    }
+
+    fn set_body_height(&mut self, height: CoordType) {
+        self.top.body_h = height;
+    }
+
+    fn draw(&mut self, ctx: &mut Context) {
+        self.top.draw_header(ctx);
+        ctx.table_begin("snapshot-panes");
+        ctx.table_set_columns(&[ctx.size().width]);
+        ctx.table_next_row();
+        self.top.draw_body(ctx);
+        ctx.table_end();
     }
 
     /// [`View::tick`] for the view on screen. One whose first load fails
@@ -795,7 +814,8 @@ pub(crate) fn run(spec: SourceSpec, opts: &Options) -> io::Result<Outcome> {
     let mut outcome = Ok(Outcome::Quit);
     mount::mount(mount_opts, |ctx| -> ControlFlow<()> {
         views.left = None;
-        views.top.body_h = (ctx.size().height - 1).max(1);
+        let body_h = (ctx.size().height - 1).max(1);
+        views.set_body_height(body_h);
         let mut keyed = false;
 
         // Keys are the viewer's, translated to scroll requests here. None
@@ -816,7 +836,7 @@ pub(crate) fn run(spec: SourceSpec, opts: &Options) -> io::Result<Outcome> {
                 Step::Open(path) => views.open(&path, opts),
                 Step::Back => _ = views.back(),
             }
-            views.top.body_h = (ctx.size().height - 1).max(1);
+            views.set_body_height(body_h);
         }
         if ctx.has_typed_input() {
             ctx.set_input_consumed();
@@ -835,7 +855,7 @@ pub(crate) fn run(spec: SourceSpec, opts: &Options) -> io::Result<Outcome> {
         }
         wake_at.set(Some(views.top.next_wake()));
 
-        views.top.draw(ctx);
+        views.draw(ctx);
         ControlFlow::Continue(())
     })?;
     outcome.map_err(fail)
@@ -1225,7 +1245,10 @@ mod tests {
         views.open(&dir.join("sub"), &opts);
         views.open(&dir.join("sub/f.txt"), &opts);
         assert_eq!((views.under.len(), text(&views.top).as_str()), (2, "hello\n"));
-        assert!(views.top.live && views.top.nested, "live as the listing it came from");
+        assert!(
+            views.top.live && views.top.opened == Opened::Entered,
+            "live as the listing it came from"
+        );
         // static, and the first listing over before there is more to list.
         views.under[0].live = false;
         std::thread::sleep(Duration::from_millis(200));
