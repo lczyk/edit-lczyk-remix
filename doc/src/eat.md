@@ -252,14 +252,17 @@ viewer shows the same rows in the same colours. `-T` makes it a tree (see
 
 `-T` lists each directory's entries under its row, `eza -T` style, with the
 same columns and the branches drawn in the name column (shown here as a pipe
-sees them; a terminal gets box drawing):
+sees them; a terminal gets box drawing). The top level has no branches, as
+there is no row above it for them to hang off:
 
 ```
-   - -M |-- src/
- 1.2k -M |   |-- main.rs
-  340 -N |   `-- new.rs
-   - -I |-- target/
- 1.2k -- `-- Cargo.toml
+   - -M src/
+   - -- |-- bin/
+1.2k -- |   `-- tool.rs
+1.2k -M |-- main.rs
+ 340 -N `-- new.rs
+   - -I target/
+1.2k -- Cargo.toml
 ```
 
 - Bare `-T` goes all the way down; `-T 2` (or `-T2`, `--tree=2`) stops after
