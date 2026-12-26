@@ -54,6 +54,8 @@ action_options:
 # R5:  WHILE not live, WHEN the poll interval elapses and the source
 #      differs from the buffer, THE SYSTEM SHALL show a "modified" marker.
 # R5b: WHEN the buffer is loaded, THE SYSTEM SHALL clear the "modified" marker.
+# R5c: WHILE not live, WHEN the poll interval elapses and the source equals
+#      the buffer again, THE SYSTEM SHALL clear the "modified" marker.
 # R6:  WHEN a load is performed, THE SYSTEM SHALL keep the viewport's top row,
 #      pulled back only as far as keeps the last row on the bottom edge.
 #      a listing keeps its selected row in place instead, if that is on
@@ -188,8 +190,8 @@ atomic func poll():
             marker = Marker.NONE   # R7b, R12b; the buffer is untouched (R3b)
     else:
         # gone counts, as only a load can fail. a failed one keeps its note
-        if disk != buf and marker != Marker.ERROR:
-            marker = Marker.MODIFIED   # R5
+        if marker != Marker.ERROR:
+            marker = Marker.MODIFIED if disk != buf else Marker.NONE   # R5, R5c
 
 # the command returns. fair: a command that never returns is outside
 # the model (the viewer stays usable, the buffer never changes).
@@ -243,9 +245,9 @@ transition assertion TurningLiveOnPolls(before, after):   # R12b
 transition assertion TickRefreshesMarker(before, after):
     if after.last != Act.TICK or after.live or after.cmd:
         return True
-    if after.disk != after.buf and before.marker != Marker.ERROR:
-        return after.marker == Marker.MODIFIED
-    return after.marker == before.marker
+    if before.marker == Marker.ERROR:
+        return after.marker == Marker.ERROR
+    return (after.marker == Marker.MODIFIED) == (after.disk != after.buf)
 
 transition assertion LoadClearsMarker(before, after):   # R5b, R7b
     return after.loads == before.loads or after.marker == Marker.NONE
