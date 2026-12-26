@@ -12,7 +12,8 @@
 //!
 //! In a listing the keys move a selected row instead, and Enter opens it
 //! as a view of its own on top ([`Stack`]); Esc goes back. Right and Left
-//! open and close its directory in place ([`View::expand`]).
+//! open and close its directory in place ([`View::expand`]). On a file Right
+//! opens a preview in a pane next to the listing, and Left closes it.
 //!
 //! Long lines wrap by default (`--wrap`); `w` toggles, and outside a
 //! listing Left/Right (or `h`/`l`) scroll horizontally while wrap is off.
@@ -86,6 +87,9 @@ const LISTING_GRACE: Duration = Duration::from_millis(400);
 /// How often a static view asks its source whether it changed.
 const STATIC_POLL: Duration = Duration::from_secs(2);
 
+/// The narrowest window that is split in two for a preview.
+const SPLIT_MIN: CoordType = 80;
+
 /// What the command line had to say about how sources are shown.
 #[derive(Clone)]
 pub(crate) struct Options {
@@ -157,6 +161,17 @@ enum Opened {
     First,
     /// With Enter, over the listing.
     Entered,
+    /// With Right, in a window too narrow to split: over the listing too.
+    Stepped,
+    /// With Right, in a pane next to the listing.
+    Beside,
+}
+
+impl Opened {
+    /// Left goes back from what Right opened.
+    fn by_right(self) -> bool {
+        matches!(self, Opened::Stepped | Opened::Beside)
+    }
 }
 
 /// A listing's entries, in row order, and which one is selected.
@@ -212,6 +227,10 @@ enum Step {
     Stay,
     Leave(Outcome),
     Open(PathBuf),
+    /// Right on something that is not a directory.
+    Preview(PathBuf),
+    /// Enter in a preview: have it take the whole window.
+    Zoom,
     Back,
 }
 
@@ -402,19 +421,23 @@ impl View {
     }
 
     /// Right: list the selected directory's entries under it, or step to
-    /// the first of them if they are.
-    fn expand(&mut self) {
-        let Some(rows) = &self.rows else { return };
+    /// the first of them if they are. Anything else is previewed.
+    fn expand(&mut self) -> Step {
+        let Some(rows) = &self.rows else { return Step::Stay };
         if rows.has_children() && !self.folding() {
             self.select(1);
-            return;
+            return Step::Stay;
         }
-        let Some(node) = rows.selected().filter(|n| n.open.is_some()).cloned() else { return };
+        let Some(node) = rows.selected().cloned() else { return Step::Stay };
+        if node.open.is_none() {
+            return Step::Preview(node.path);
+        }
         match std::fs::read_dir(&node.path) {
             Ok(_) if node.open == Some(true) && !self.folding() => {}
             Ok(_) => self.fold(&node, true),
             Err(e) => self.refuse(refusal(&node.path, &e.to_string())),
         }
+        Step::Stay
     }
 
     /// Left: close the selected directory, or step to the row this one is
@@ -466,14 +489,18 @@ impl View {
         if selects {
             return Step::Stay;
         }
-        if let (ViewerKey::ScrollColumns(d), true) = (key, self.rows.is_some()) {
-            if d > 0 {
-                self.expand()
-            } else {
-                self.collapse()
+        if let ViewerKey::ScrollColumns(d) = key {
+            if self.rows.is_some() {
+                ctx.needs_rerender();
+                if d > 0 {
+                    return self.expand();
+                }
+                self.collapse();
+                return Step::Stay;
             }
-            ctx.needs_rerender();
-            return Step::Stay;
+            if d < 0 && self.offset.x == 0 && self.opened.by_right() {
+                return Step::Back;
+            }
         }
         let selected = self.rows.as_ref().and_then(Rows::selected).map(|n| &n.path);
         let mut b = self.buf.borrow_mut();
@@ -485,6 +512,9 @@ impl View {
             ViewerKey::Open => {
                 if let Some(path) = selected {
                     return Step::Open(path.clone());
+                }
+                if self.opened == Opened::Beside {
+                    return Step::Zoom;
                 }
             }
             ViewerKey::Edit => {
@@ -639,7 +669,9 @@ impl View {
         for (there, key, what) in [
             (true, "q", "quit"),
             (true, "R", &*live),
-            (self.opened != Opened::First, "esc", "back"),
+            (self.opened == Opened::Entered, "esc", "back"),
+            (self.opened.by_right(), "left", "back"),
+            (self.opened == Opened::Beside, "enter", "full"),
             (listing, "enter", "open"),
             (listing, "left/right", "fold"),
             (listing || self.file.is_some(), "e", "edit"),
@@ -674,11 +706,13 @@ impl View {
         ctx.styled_label_end();
     }
 
-    fn draw_body(&mut self, ctx: &mut Context) {
+    /// `node` names the textarea, which keeps its scroll offset from frame to
+    /// frame under that name.
+    fn draw_body(&mut self, ctx: &mut Context, node: &'static str) {
         // NB: no `inherit_focus()` -- unfocused textarea suppresses the
         // terminal cursor. mouse-wheel scroll still works (handled
         // pre-focus-check in textarea_handle_input).
-        ctx.textarea("snapshot-body", self.buf.clone());
+        ctx.textarea(node, self.buf.clone());
         self.offset = ctx.textarea_scroll_offset();
         ctx.attr_intrinsic_size(Size { width: 0, height: self.body_h });
 
@@ -718,6 +752,9 @@ impl View {
 struct Stack {
     under: Vec<View>,
     top: View,
+    /// A preview of the selected file of `top`, a listing, which is drawn
+    /// and polled next to it. The keys are the pane's while there is one.
+    pane: Option<View>,
     /// The view just gone back from. The previous frame's textarea still
     /// refers to its buffer, so it is kept until the next one.
     left: Option<View>,
@@ -725,27 +762,60 @@ struct Stack {
 
 impl Stack {
     fn new(top: View) -> Stack {
-        Stack { under: Vec::new(), top, left: None }
+        Stack { under: Vec::new(), top, pane: None, left: None }
     }
 
-    /// Open a listing's row over it, wrapped and live as the listing is.
-    fn open(&mut self, path: &Path, opts: &Options) {
+    /// The view the keys go to, and the header is about.
+    fn focused(&mut self) -> &mut View {
+        self.pane.as_mut().unwrap_or(&mut self.top)
+    }
+
+    /// Open a listing's row, wrapped and live as the listing is.
+    fn open(&mut self, path: &Path, how: Opened, opts: &Options) {
         let opts = Options { live: self.top.live, wrap: self.top.wrap, ..opts.clone() };
-        let opened =
-            spec_of(path).map_err(|e| e.to_string()).and_then(|spec| View::open(spec, &opts));
+        let opened = match spec_of(path) {
+            // A symlink to one, as any other row of a directory unfolds.
+            Ok(SourceSpec::Dir(_)) if how.by_right() => return,
+            Ok(spec) => View::open(spec, &opts),
+            Err(e) => Err(e.to_string()),
+        };
         match opened {
             Ok(mut view) => {
-                view.opened = Opened::Entered;
+                view.opened = how;
                 view.refresh_header();
-                view.show(self.top.offset.x);
-                self.under.push(std::mem::replace(&mut self.top, view));
+                if how == Opened::Beside {
+                    self.pane = Some(view);
+                } else {
+                    self.cover(view);
+                }
             }
             Err(e) => self.top.refuse(refusal(path, &e)),
         }
     }
 
-    /// Back to the view below. False if there is none.
+    /// Put `view` over the one on screen.
+    fn cover(&mut self, mut view: View) {
+        view.show(self.top.offset.x);
+        self.under.push(std::mem::replace(&mut self.top, view));
+    }
+
+    /// The preview takes the whole window, as if opened with Enter.
+    fn zoom(&mut self) {
+        if let Some(mut view) = self.pane.take() {
+            view.opened = Opened::Entered;
+            view.refresh_header();
+            self.cover(view);
+        }
+    }
+
+    /// Out of the preview, or back to the view below. False if there is
+    /// neither.
     fn back(&mut self) -> bool {
+        if let Some(pane) = self.pane.take() {
+            self.top.refresh_header();
+            self.left = Some(pane);
+            return true;
+        }
         let Some(mut view) = self.under.pop() else { return false };
         view.show(self.top.offset.x);
         // From before it was covered, so what it brings may be old. A static
@@ -761,27 +831,56 @@ impl Stack {
         true
     }
 
+    fn on_key(&mut self, key: ViewerKey, ctx: &mut Context) -> Step {
+        // The mouse can select in the listing next to a preview too.
+        let selected = |view: &View| view.buf.borrow().has_selection();
+        if key == ViewerKey::Copy
+            && self.pane.as_ref().is_some_and(|pane| !selected(pane))
+            && selected(&self.top)
+        {
+            return self.top.on_key(key, ctx);
+        }
+        self.focused().on_key(key, ctx)
+    }
+
     fn set_body_height(&mut self, height: CoordType) {
         self.top.body_h = height;
+        if let Some(pane) = &mut self.pane {
+            pane.body_h = height;
+        }
     }
 
     fn draw(&mut self, ctx: &mut Context) {
-        self.top.draw_header(ctx);
+        self.focused().draw_header(ctx);
+        let width = ctx.size().width;
+        let right = if self.pane.is_some() { width / 2 } else { 0 };
         ctx.table_begin("snapshot-panes");
-        ctx.table_set_columns(&[ctx.size().width]);
+        ctx.table_set_columns(&[width - right, right]);
         ctx.table_next_row();
-        self.top.draw_body(ctx);
+        self.top.draw_body(ctx, "snapshot-body");
+        if let Some(pane) = &mut self.pane {
+            pane.draw_body(ctx, "snapshot-preview");
+        }
         ctx.table_end();
     }
 
-    /// [`View::tick`] for the view on screen. One whose first load fails
+    /// When the loop has to wake for [`Stack::tick`], input or not.
+    fn next_wake(&self) -> Instant {
+        let top = self.top.next_wake();
+        self.pane.as_ref().map_or(top, |pane| top.min(pane.next_wake()))
+    }
+
+    /// [`View::tick`] for what is on screen. A view whose first load fails
     /// has nothing to show and closes; an error if it was the only one.
     fn tick(&mut self) -> Result<bool, String> {
-        let e = match self.top.tick() {
-            Ok(touched) => return Ok(touched),
+        // A listing with a preview had a row to open, so its first load is
+        // long over.
+        let beside = self.pane.is_some() && self.top.tick()?;
+        let e = match self.focused().tick() {
+            Ok(touched) => return Ok(touched || beside),
             Err(e) => e,
         };
-        let why = refusal(Path::new(&self.top.label), &e);
+        let why = refusal(Path::new(&self.focused().label), &e);
         if !self.back() {
             return Err(e);
         }
@@ -825,7 +924,7 @@ pub(crate) fn run(spec: SourceSpec, opts: &Options) -> io::Result<Outcome> {
             && let Some(key) = viewer::classify(k)
         {
             ctx.set_input_consumed();
-            let step = views.top.on_key(key, ctx);
+            let step = views.on_key(key, ctx);
             keyed = true;
             match step {
                 Step::Stay => {}
@@ -833,7 +932,13 @@ pub(crate) fn run(spec: SourceSpec, opts: &Options) -> io::Result<Outcome> {
                     outcome = Ok(how);
                     return ControlFlow::Break(());
                 }
-                Step::Open(path) => views.open(&path, opts),
+                Step::Open(path) => views.open(&path, Opened::Entered, opts),
+                Step::Preview(path) => {
+                    let splits = ctx.size().width >= SPLIT_MIN;
+                    let how = if splits { Opened::Beside } else { Opened::Stepped };
+                    views.open(&path, how, opts);
+                }
+                Step::Zoom => views.zoom(),
                 Step::Back => _ = views.back(),
             }
             views.set_body_height(body_h);
@@ -853,7 +958,7 @@ pub(crate) fn run(spec: SourceSpec, opts: &Options) -> io::Result<Outcome> {
                 return ControlFlow::Break(());
             }
         }
-        wake_at.set(Some(views.top.next_wake()));
+        wake_at.set(Some(views.next_wake()));
 
         views.draw(ctx);
         ControlFlow::Continue(())
@@ -1137,7 +1242,7 @@ mod tests {
             (rel.display().to_string(), rows.nodes.len())
         };
         type Press = fn(&mut View);
-        let (right, left): (Press, Press) = (View::expand, View::collapse);
+        let (right, left): (Press, Press) = (|view| _ = view.expand(), View::collapse);
         let down: Press = |view| _ = view.select(1);
         for (i, (press, path, rows)) in [
             (left, "a/b", 3),
@@ -1242,8 +1347,8 @@ mod tests {
         views.top.source.start().unwrap();
         views.top.refresh_header();
         assert_eq!(status(&views.top), "*");
-        views.open(&dir.join("sub"), &opts);
-        views.open(&dir.join("sub/f.txt"), &opts);
+        views.open(&dir.join("sub"), Opened::Entered, &opts);
+        views.open(&dir.join("sub/f.txt"), Opened::Entered, &opts);
         assert_eq!((views.under.len(), text(&views.top).as_str()), (2, "hello\n"));
         assert!(
             views.top.live && views.top.opened == Opened::Entered,
@@ -1262,7 +1367,7 @@ mod tests {
 
         // reading a socket or a pipe may never end, and "gone" has no end at all.
         for name in ["sock", "gone"] {
-            views.open(&dir.join(name), &opts);
+            views.open(&dir.join(name), Opened::Entered, &opts);
             assert!(views.under.is_empty(), "{name} opened");
             assert!(
                 header(&views.top).starts_with(&format!("[{name}: ")),

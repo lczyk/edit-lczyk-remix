@@ -1,16 +1,19 @@
 """Opening files from a live listing in eat.
 
 The arrow keys move a shaded row, Enter opens it over the listing and Esc
-comes back to it. Without colour there is no shade, so the row carries a
-`<` on its right edge, which is what most of these look for.
+comes back to it. Right on a file opens it in a pane next to the listing.
+Without colour there is no shade, so the row carries a `<` on its right edge,
+which is what most of these look for.
 """
 
+import base64
 import os
 import re
 import tempfile
 
 from framework import (
     BACKSPACE,
+    COPY,
     DOWN,
     END,
     ENTER,
@@ -20,6 +23,7 @@ from framework import (
     RIGHT,
     UP,
     Edit,
+    _set_winsize,
     expect,
     pause,
     test,
@@ -37,8 +41,8 @@ def _tree(d, files):
             f.write("".join(f"{name} line {i}\n" for i in range(40)))
 
 
-def _browse(d, argv=("-w", "300ms"), rows=12, color="never"):
-    return Edit(["--eat", "--color", color, *argv], cols=60, rows=rows, cwd=d)
+def _browse(d, argv=("-w", "300ms"), rows=12, color="never", cols=60):
+    return Edit(["--eat", "--color", color, *argv], cols=cols, rows=rows, cwd=d)
 
 
 def _frame(ed):
@@ -85,7 +89,7 @@ def right_and_left_open_and_close_a_directory_in_place():
                 (RIGHT, "sub/", 2),
                 (RIGHT, "deep/", 2),
                 (RIGHT, "deep/", 3),
-                (RIGHT, "a.txt", 3),
+                (DOWN, "a.txt", 3),
                 (LEFT, "deep/", 3),
                 (LEFT, "deep/", 2),
                 (LEFT, "sub/", 2),
@@ -327,3 +331,176 @@ def e_on_a_row_edits_that_file():
             screen = ed.screen()
             expect(b"file  edit  view" in screen and b"b.txt line 0" in screen,
                    f"b.txt is not in the editor: {screen!r}")
+
+
+def _split(ed, row, line):
+    # A row of the listing and a line of the preview on one row of the screen.
+    return re.search(rb"%s +<\W*%s" % (re.escape(row), re.escape(line)), _frame(ed))
+
+
+@test
+def right_on_a_file_opens_a_pane_that_left_closes():
+    with tempfile.TemporaryDirectory() as d:
+        _tree(d, ["a.txt", "b.txt", "c.txt"])
+        with _browse(d, cols=100) as ed:
+            _wait(ed, lambda: _selected(ed) == ["a.txt"], "no listing")
+            ed.send(DOWN)
+            for back in (LEFT, ESC, BACKSPACE):
+                ed.send(RIGHT)
+                _wait(ed, lambda: _split(ed, b"b.txt", b"b.txt line 1"), "no pane")
+                expect(b"b.txt @" in ed.screen(), "the header is not the file's")
+                # the keys are the pane's, and Right has nowhere further to go.
+                for key in (DOWN, DOWN, RIGHT):
+                    ed.send(key)
+                _wait(ed, lambda: _split(ed, b"b.txt", b"b.txt line 3"), "did not scroll")
+                ed.send(back)
+                _wait(ed, lambda: _selected(ed) == ["b.txt"] and b"line" not in _frame(ed),
+                      f"{back!r} did not close the pane")
+            ed.send(RIGHT)
+            ed.send(b"q")
+            expect(ed.wait_exit(3) == 0, "q in the pane did not quit")
+
+
+@test
+def the_listing_and_the_pane_are_both_live():
+    with tempfile.TemporaryDirectory() as d:
+        _tree(d, ["b.txt", "c.txt"])
+        with _browse(d, cols=100) as ed:
+            _wait(ed, lambda: _selected(ed) == ["b.txt"], "no listing")
+            ed.send(RIGHT)
+            _wait(ed, lambda: _split(ed, b"b.txt", b"b.txt line 0"), "no pane")
+            _tree(d, ["a.txt"])
+            _wait(ed, lambda: _split(ed, b"b.txt", b"b.txt line 1"), "the listing is not live")
+            with open(os.path.join(d, "b.txt"), "w") as f:
+                f.write("zero\nchanged\n")
+            _wait(ed, lambda: _split(ed, b"b.txt", b"changed"), "the pane is not live")
+            os.remove(os.path.join(d, "b.txt"))
+            _wait(ed, lambda: b"[No such file" in ed.screen(), "nothing said it is gone")
+            expect(b"changed" in _frame(ed), "the pane did not keep what it had")
+
+
+@test
+def enter_in_the_pane_has_it_take_the_window():
+    with tempfile.TemporaryDirectory() as d:
+        _tree(d, ["a.txt", "b.txt"])
+        with _browse(d, cols=100) as ed:
+            _wait(ed, lambda: _selected(ed) == ["a.txt"], "no listing")
+            for key in (DOWN, RIGHT, DOWN, DOWN):
+                ed.send(key)
+            _wait(ed, lambda: _split(ed, b"b.txt", b"b.txt line 3"), "no pane")
+            ed.send(ENTER)
+            _wait(ed, lambda: b"a.txt" not in _frame(ed), "the listing is still there")
+            lines = re.findall(rb"line (\d+)", _frame(ed))
+            expect(lines[:1] == [b"2"], f"the file scrolled: {lines}")
+            ed.send(LEFT)
+            expect(b"line 2" in _frame(ed), "left closed a file that has the window")
+            ed.send(ESC)
+            _wait(ed, lambda: _selected(ed) == ["b.txt"], "not back in the listing")
+
+
+@test
+def a_narrow_window_is_not_split():
+    with tempfile.TemporaryDirectory() as d:
+        _tree(d, ["a.txt", "b.txt"])
+        with _browse(d, cols=60) as ed:
+            _wait(ed, lambda: _selected(ed) == ["a.txt"], "no listing")
+            ed.send(RIGHT)
+            _wait(ed, lambda: b"a.txt line 0" in _frame(ed), "the file did not open")
+            expect(b"b.txt" not in _frame(ed), "the listing is next to it")
+            ed.send(LEFT)
+            _wait(ed, lambda: _selected(ed) == ["a.txt"], "left did not go back")
+
+
+@test
+def left_scrolls_an_unwrapped_pane_back_before_it_closes_it():
+    with tempfile.TemporaryDirectory() as d:
+        _tree(d, ["a.txt"])
+        with open(os.path.join(d, "a.txt"), "w") as f:
+            f.write("".join("%03d" % i for i in range(60)) + "\n")
+        with _browse(d, ["-w", "300ms", "--wrap", "never"], cols=100) as ed:
+            _wait(ed, lambda: _selected(ed) == ["a.txt"], "no listing")
+            ed.send(RIGHT)
+            _wait(ed, lambda: b"000001002" in _frame(ed), "no pane")
+            ed.send(RIGHT)
+            _wait(ed, lambda: b"000001002" not in _frame(ed), "did not scroll")
+            ed.send(LEFT)
+            _wait(ed, lambda: b"000001002" in _frame(ed), "did not scroll back")
+            ed.send(LEFT)
+            _wait(ed, lambda: b"000001" not in _frame(ed), "did not close")
+
+
+@test
+def only_files_are_previewed():
+    with tempfile.TemporaryDirectory() as d:
+        _tree(d, ["sub/a.txt"])
+        os.symlink("sub", os.path.join(d, "x"))
+        os.mkfifo(os.path.join(d, "y"))
+        with _browse(d, cols=100) as ed:
+            _wait(ed, lambda: _selected(ed) == ["sub/"], "no listing")
+            ed.send(DOWN)
+            before = _frame(ed)
+            expect(re.search(rb"x\S* .*<", before), f"the link is not selected: {before!r}")
+            ed.send(RIGHT)
+            expect(b"a.txt" not in _frame(ed), "right went through a link to a directory")
+            ed.send(DOWN)
+            ed.send(RIGHT)
+            _wait(ed, lambda: b"[y: not a regular file]" in ed.screen(), "a pipe was not refused")
+
+
+@test
+def splitting_and_joining_keeps_the_selection_on_screen():
+    # The names wrap in half the window only, which moves every row.
+    with tempfile.TemporaryDirectory() as d:
+        _tree(d, ["%02d" % i + "y" * 70 for i in range(20)])
+        with _browse(d, rows=10, cols=100) as ed:
+            _wait(ed, lambda: re.search(rb"00y+ *<", _frame(ed)), "no listing")
+            for _ in range(8):
+                ed.send(DOWN)
+            _wait(ed, lambda: re.search(rb"08y+ *<", _frame(ed)), "row 08 is not selected")
+            ed.send(RIGHT)
+            _wait(ed, lambda: re.search(rb"08y+ *<", _frame(ed)) and b"line 0" in _frame(ed),
+                  "splitting hid the selection")
+            ed.send(LEFT)
+            _wait(ed, lambda: re.search(rb"08y{70} *<", _frame(ed)), "joining hid it")
+
+
+@test
+def the_mouse_scrolls_and_selects_on_either_side():
+    with tempfile.TemporaryDirectory() as d:
+        _tree(d, ["f%02d.txt" % i for i in range(40)])
+        with _browse(d, cols=100) as ed:
+            _wait(ed, lambda: _selected(ed) == ["f00.txt"], "no listing")
+            ed.send(RIGHT)
+            _wait(ed, lambda: _split(ed, b"f00.txt", b"f00.txt line 0"), "no pane")
+            ed.send(b"\x1b[<65;80;5M")
+            _wait(ed, lambda: b"f00.txt line 0" not in _frame(ed), "the pane did not scroll")
+            expect(_selected(ed) == ["f00.txt"], "the listing scrolled along")
+            ed.send(b"\x1b[<65;5;5M")
+            _wait(ed, lambda: _selected(ed) == [], "the listing did not scroll")
+
+            # nothing is selected in the pane, so the listing's is copied.
+            mark = ed.mark()
+            for event in (b"0;1;5M", b"32;20;5M", b"0;20;5m"):
+                ed.send(b"\x1b[<" + event)
+            ed.send(COPY)
+            copied = re.findall(rb"\x1b\]52;c;([\w+/=]+)", ed.buf[mark:])
+            expect(copied and re.search(rb"f\d\d\.txt$", base64.b64decode(copied[-1]).rstrip()),
+                   f"not copied from the listing: {copied}")
+
+
+@test
+def a_split_window_can_shrink_to_nothing_much():
+    with tempfile.TemporaryDirectory() as d:
+        _tree(d, ["a.txt", "b.txt"])
+        with _browse(d, ["-w", "300ms", "-n"], cols=100) as ed:
+            _wait(ed, lambda: _selected(ed) == ["a.txt"], "no listing")
+            ed.send(RIGHT)
+            for cols, rows in [(40, 12), (9, 5), (2, 2), (1, 1), (100, 12)]:
+                _set_winsize(ed.fd, cols, rows)
+                pause(0.1)
+                ed.drain()
+                ed.send(DOWN)
+            _wait(ed, lambda: b"b.txt" in _frame(ed) and b"a.txt line 7" in _frame(ed),
+                  "did not come back")
+            ed.send(LEFT)
+            _wait(ed, lambda: _selected(ed) == ["a.txt"], "the pane did not close")
