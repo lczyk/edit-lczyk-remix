@@ -129,7 +129,8 @@ differs, and a directory is listed every interval and reloaded when the
 listing differs -- a file edited inside it leaves the directory's own stat
 alone, and the git column needs `git`, so there is nothing cheaper to ask.
 The viewport stays where the reader left it, pulled back only as far as keeps
-the last row on the bottom edge when the content got shorter.
+the last row on the bottom edge. In a listing it is the selected row that stays
+where it is on screen.
 
 ```sh
 eat -w FILE                        # every second
@@ -296,9 +297,11 @@ moving it, and scrolls sideways when wrap is off.
 
 - `Right` opens the selected directory in place, its entries listed under it as
   in a [tree](#trees). Directories in it are closed, unless they were left open or
-  `-T` has them open. On one that is open it steps to the first entry. `Left` closes it, and on any other row it steps to the directory
-  the row is listed under. `-T` is only what is open to begin with: nothing
-  without it, everything with it, two levels with `-T 2`.
+  `-T` has them open. On one that is open it steps to the first entry.
+- `Left` closes the selected directory. On any other row, or if there is nothing
+  in it, it steps to the directory the row is listed under.
+- `-T` is only what is open to begin with: nothing without it, everything with
+  it, two levels with `-T 2`.
 - `Right` also opens `.git` and ignored directories, which `-T` leaves closed. A
   symlink to a directory only opens with `Enter`.
 - What was opened or closed stays so across reloads, and while something else is
