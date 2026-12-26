@@ -300,7 +300,7 @@ pub fn draw_error_log(ctx: &mut Context, state: &mut State) {
 
                 if !msg.is_empty() {
                     ctx.next_block_id_mixin(i as u64);
-                    ctx.label("error", msg);
+                    ctx.label("error", &crate::sanitize_control_chars(msg));
                     ctx.attr_overflow(Overflow::TruncateTail);
                 }
             }

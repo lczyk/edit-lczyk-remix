@@ -156,7 +156,7 @@ pub fn draw_statusbar(ctx: &mut Context, state: &mut State) {
     ctx.block_begin("filename-container");
     ctx.attr_intrinsic_size(Size { width: COORD_TYPE_SAFE_MAX, height: 1 });
     {
-        ctx.label("filename", &doc.filename);
+        ctx.label("filename", &crate::sanitize_control_chars(&doc.filename));
         ctx.attr_overflow(Overflow::TruncateMiddle);
         ctx.attr_position(Position::Right);
     }
