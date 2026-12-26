@@ -247,6 +247,14 @@ impl Source {
         Ok(())
     }
 
+    /// Whether `dir` was opened or closed, if it was.
+    pub(crate) fn folded(&self, dir: &Path) -> Option<bool> {
+        match &self.kind {
+            Kind::Dir { folds, .. } => folds.get(dir).copied(),
+            _ => None,
+        }
+    }
+
     /// Have the next poll load again: a file's stat is dropped, and a
     /// listing in flight is left to finish by itself, unread.
     pub(crate) fn forget(&mut self) {

@@ -182,9 +182,16 @@ impl Rows {
     }
 
     /// The same directory listed again: the selection stays on its entry
-    /// wherever that is now. If it is gone, on whatever took its row.
+    /// wherever that is now, a chain it became part of or what is left of its
+    /// own included. If it is gone, on whatever took its row.
     fn replace(&mut self, nodes: Vec<Node>) {
-        let kept = self.selected().and_then(|was| nodes.iter().position(|n| n.path == was.path));
+        let kept = self.selected().and_then(|was| {
+            let on_row = |a: &Node, b: &Node| a.dirs().any(|dir| dir == b.path);
+            nodes
+                .iter()
+                .position(|n| n.path == was.path)
+                .or_else(|| nodes.iter().position(|n| on_row(n, was) || on_row(was, n)))
+        });
         self.nodes = nodes;
         self.at = kept.unwrap_or(self.at);
         self.step(0);
@@ -317,7 +324,8 @@ impl View {
             // was on screen: rows coming and going above it scroll by.
             let mut b = self.buf.borrow_mut();
             if let (Some(before), Some(now)) = (before, b.marked_rows())
-                && (0..self.body_h).contains(&(before.start - self.offset.y))
+                && before.start < self.offset.y + self.body_h
+                && before.end > self.offset.y
             {
                 self.offset.y += now.start - before.start;
                 b.request_scroll_delta_y(now.start - before.start);
@@ -386,7 +394,7 @@ impl View {
     /// the first of them if they are.
     fn expand(&mut self) {
         let Some(rows) = &self.rows else { return };
-        if rows.has_children() {
+        if rows.has_children() && !self.folding() {
             self.select(1);
             return;
         }
@@ -401,13 +409,21 @@ impl View {
     /// listed under if there is nothing to close.
     fn collapse(&mut self) {
         let Some(rows) = &self.rows else { return };
-        if rows.has_children()
+        if (rows.has_children() || self.folding())
             && let Some(node) = rows.selected().cloned()
         {
             self.fold(&node, false);
         } else if let Some(up) = rows.to_parent() {
             self.select(up);
         }
+    }
+
+    /// The selected directory was opened or closed, and the rows don't show
+    /// it yet.
+    fn folding(&self) -> bool {
+        self.rows.as_ref().and_then(Rows::selected).is_some_and(|node| {
+            self.source.folded(&node.path).is_some_and(|open| node.open != Some(open))
+        })
     }
 
     fn fold(&mut self, node: &Node, open: bool) {
@@ -583,9 +599,8 @@ impl View {
         if self.source.is_running() { Instant::now() + RUN_POLL } else { self.next_poll }
     }
 
-    /// What is there in every view comes first, in the same place whatever
-    /// its state: live or not only ticks a box, and the status is one
-    /// letter (`*` a load is running, `E` the last one failed, `M` modified
+    /// Nothing moves with the state of the view: live or not only ticks a
+    /// box, and the status is one letter (`*` a load is running, `E` the last one failed, `M` modified
     /// on disk), since with a live view it flips all the time. A note's text
     /// leads so a long path cannot push it off a narrow screen; it only
     /// changes when a load's outcome does.
@@ -610,12 +625,12 @@ impl View {
         for (there, key, what) in [
             (true, "q", "quit"),
             (true, "R", &*live),
-            (true, "w", &*wrap),
-            (true, "r", "reload"),
             (self.nested, "esc", "back"),
-            (listing || self.file.is_some(), "e", "edit"),
             (listing, "enter", "open"),
             (listing, "left/right", "fold"),
+            (listing || self.file.is_some(), "e", "edit"),
+            (true, "r", "reload"),
+            (true, "w", &*wrap),
         ] {
             if there {
                 header.push((Tone::Plain, format!("  {key}")));
@@ -721,8 +736,13 @@ impl Stack {
     fn back(&mut self) -> bool {
         let Some(mut view) = self.under.pop() else { return false };
         view.show(self.top.offset.x);
-        // From before it was covered, so what it brings may be old.
+        // From before it was covered, so what it brings may be old. A static
+        // view has no poll to ask again.
+        let loading = view.source.is_running();
         view.source.forget();
+        if loading {
+            let _ = view.source.start();
+        }
         view.next_poll = Instant::now();
         view.refresh_header();
         self.left = Some(std::mem::replace(&mut self.top, view));
@@ -1045,6 +1065,20 @@ mod tests {
     }
 
     #[test]
+    fn a_selection_stays_on_a_directory_that_joins_or_leaves_a_chain() {
+        let node = |path: &str, chain| Node { path: path.into(), chain, ..Node::default() };
+        let mut rows = Rows { nodes: vec![node("a", 0), node("z", 0)], at: 0 };
+        rows.replace(vec![node("0", 0), node("a/b", 1), node("z", 0)]);
+        assert_eq!(selected(&rows), Some(Path::new("a/b")));
+        rows.replace(vec![node("a", 0), node("z", 0)]);
+        assert_eq!(selected(&rows), Some(Path::new("a")));
+        // the entry itself, where both are listed.
+        rows.replace(vec![node("a/b", 1)]);
+        rows.replace(vec![node("a", 0), node("a/b", 0)]);
+        assert_eq!(rows.at, 1);
+    }
+
+    #[test]
     fn a_selection_stops_at_either_end() {
         let mut rows = Rows { nodes: nodes(&["a", "b", "c"]), at: 0 };
         for (by, at) in [(-1, 0), (1, 1), (CoordType::MAX, 2), (1, 2), (-5, 0), (CoordType::MIN, 0)]
@@ -1103,6 +1137,18 @@ mod tests {
             assert_eq!(at(&view), (path.to_string(), rows), "press {i}");
         }
 
+        // the other way before the rows are there to go by.
+        let node = view.rows.as_ref().unwrap().nodes[0].clone();
+        view.select(CoordType::MIN);
+        view.source.fold(node.dirs(), true).unwrap();
+        view.collapse();
+        assert_eq!(at(&view), ("a/b".to_string(), 3));
+        view.expand();
+        view.source.fold(node.dirs(), false).unwrap();
+        view.expand();
+        assert_eq!(at(&view), ("a/b".to_string(), 5));
+        view.collapse();
+
         // the chain comes apart, and stays open.
         view.select(CoordType::MIN);
         view.expand();
@@ -1154,7 +1200,7 @@ mod tests {
         assert!(views.top.live && views.top.nested, "live as the listing it came from");
         assert!(views.back() && views.back());
         assert_eq!(views.top.label, dir.display().to_string());
-        assert_eq!(status(&views.top), " ");
+        assert_eq!(status(&views.top), "*", "nothing would load it again if static");
 
         // reading a socket or a pipe may never end, and "gone" has no end at all.
         for name in ["sock", "gone"] {

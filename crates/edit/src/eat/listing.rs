@@ -350,7 +350,11 @@ impl Walk<'_> {
                 && e.name != ".git"
                 && !self.ignored.iter().any(|ign| covers(ign, &sub_parent));
             if e.is_real_dir() {
-                e.open = Some(self.folds.get(&sub).copied().unwrap_or(by_depth));
+                // One closed as a row of its own stays so when it joins a chain.
+                let mut dirs = sub.ancestors().take(e.chain.len() + 1);
+                let closed = dirs.any(|dir| self.folds.get(dir) == Some(&false));
+                let open = self.folds.get(&sub).copied().unwrap_or(by_depth);
+                e.open = Some(open && !closed);
             }
             let open = e.open == Some(true);
             self.out.push(e);
@@ -952,6 +956,9 @@ mod tests {
         // one closed inside another stays so when the outer one is open.
         let inner = texts(&list(all, &[("src/inner", false), ("one/two", false)]));
         assert_eq!(inner[3..6], ["src/", "|-- inner/", "`-- lib.rs"]);
+
+        let joined = [("one", false), ("one/two", true)];
+        assert_eq!(texts(&list(None, &joined))[1..3], ["one/two/", "out/"]);
 
         let chain: Vec<_> = flat[1].node.dirs().collect();
         assert_eq!(chain, [dir.join("one/two"), dir.join("one")]);
