@@ -188,10 +188,10 @@ vi aliases mirror `less`.
 | `q`, `Ctrl+Q`, `Ctrl+W` | quit |
 | `Escape` | back to the listing the view was opened from, or quit |
 | `Backspace` | the same, without the quitting |
-| `Enter` | open the selected row (listings only) |
+| `Enter` | open the selected row of a listing; in a [preview](#preview), have it take the window |
 | `j` / `k`, `Down` / `Up` | scroll a line |
 | `PageDown` / `PageUp` | scroll a page |
-| `h` / `l`, `Left` / `Right` | scroll horizontally; in a listing, close or open the selected directory |
+| `h` / `l`, `Left` / `Right` | scroll horizontally; in a listing, close or open the selected row |
 | `g`, `Home` | jump to top |
 | `G`, `End` | jump to bottom |
 | `w` | toggle word wrap |
@@ -298,6 +298,7 @@ moving it, and scrolls sideways when wrap is off.
 - `Right` opens the selected directory in place, its entries listed under it as
   in a [tree](#trees). Directories in it are closed, unless they were left open or
   `-T` has them open. On one that is open it steps to the first entry.
+  On a file it opens a [preview](#preview).
 - `Left` closes the selected directory. On any other row, or if there is nothing
   in it, it steps to the directory the row is listed under.
 - `-T` is only what is open to begin with: nothing without it, everything with
@@ -320,6 +321,22 @@ moving it, and scrolls sideways when wrap is off.
   place is selected.
 - A pipe, a socket or a device is not opened, since reading one may never end.
   The header says why, as it does for a file that cannot be read.
+
+### Preview
+
+`Right` on a file opens it in a pane on the right half of the window, next to
+the listing. The keys then go to the pane, and the header is about the file.
+
+- `Left` closes the pane and goes back to the listing, as do `Escape` and
+  `Backspace`. With wrap off it scrolls back to the first column before that.
+- `Enter` has the file take the whole window, as if it had been opened with
+  `Enter` to begin with.
+- The listing is polled along with the pane if it is live. The pane starts out
+  wrapped and live as the listing is.
+- The mouse wheel scrolls the side it is over. Text can be selected on either;
+  if both have a selection, the pane's is copied.
+- In a window of under 80 columns the file opens over the listing instead, and
+  `Left` still goes back.
 
 ## Multi-file output
 
