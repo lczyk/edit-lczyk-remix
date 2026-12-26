@@ -173,7 +173,8 @@ atomic func poll():
         elif marker == Marker.MODIFIED:
             marker = Marker.NONE   # R12b; the buffer is untouched (R3b)
     else:
-        if disk != buf:                # gone counts: only a load can fail
+        # gone counts, as only a load can fail. a failed one keeps its note
+        if disk != buf and marker != Marker.ERROR:
             marker = Marker.MODIFIED   # R5
 
 # the command returns. fair: a command that never returns is outside
@@ -224,7 +225,7 @@ transition assertion TurningLiveOnPolls(before, after):   # R12b
 transition assertion TickRefreshesMarker(before, after):
     if after.last != Act.TICK or after.live or after.cmd:
         return True
-    if after.disk != after.buf:
+    if after.disk != after.buf and before.marker != Marker.ERROR:
         return after.marker == Marker.MODIFIED
     return after.marker == before.marker
 
@@ -253,6 +254,9 @@ transition assertion FinishOnUnavailableSaysSo(before, after):   # R7 for a comm
     if after.last != Act.FINISH or after.disk != None:
         return True
     return after.marker == Marker.ERROR and after.buf == before.buf
+
+exists assertion AStaticViewShowsModified:
+    return marker == Marker.MODIFIED
 
 exists assertion ATickFindsARunInFlight:
     return cmd and live and in_flight and last == Act.TICK

@@ -74,7 +74,8 @@ pub(crate) fn classify(k: InputKey) -> Option<ViewerKey> {
         Some(ViewerKey::Escape)
     } else if bare == vk::BACK {
         Some(ViewerKey::Back)
-    } else if bare == vk::RETURN {
+    } else if k == vk::RETURN {
+        // Bare only, as the newline byte of Ctrl+J arrives as Ctrl+Return.
         Some(ViewerKey::Open)
     } else if bare == vk::C && primary {
         Some(ViewerKey::Copy)
@@ -154,6 +155,12 @@ mod tests {
         assert_eq!(key(vk::Q), Some(ViewerKey::Quit));
         assert_eq!(key(vk::ESCAPE), Some(ViewerKey::Escape));
         assert_eq!(key(vk::BACK), Some(ViewerKey::Back));
+    }
+
+    #[test]
+    fn return_opens_but_a_newline_byte_does_not() {
+        assert_eq!(key(vk::RETURN), Some(ViewerKey::Open));
+        assert_eq!(key(kbmod::CTRL | vk::RETURN), None);
     }
 
     #[test]

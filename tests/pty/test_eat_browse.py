@@ -189,6 +189,19 @@ def control_characters_in_a_name_stay_out_of_the_header():
 
 
 @test
+def a_live_listing_catches_up_on_the_way_back():
+    with tempfile.TemporaryDirectory() as d:
+        _tree(d, ["a.txt"])
+        with _browse(d, ["-w", "60m"]) as ed:
+            _wait(ed, lambda: b"a.txt" in _frame(ed), "no listing")
+            ed.send(ENTER)
+            _wait(ed, lambda: b"esc back" in ed.screen(), "the file did not open")
+            _tree(d, ["b.txt"])
+            ed.send(ESC)
+            _wait(ed, lambda: b"b.txt" in _frame(ed), "the new file is not listed")
+
+
+@test
 def rows_coming_and_going_leave_the_selection_on_its_file():
     with tempfile.TemporaryDirectory() as d:
         _tree(d, ["b.txt", "c.txt", "d.txt"])
@@ -212,6 +225,9 @@ def a_row_that_cannot_be_opened_says_why():
             _wait(ed, lambda: b"[pipe: not a regular file]" in ed.screen(), "no reason")
             ed.send(DOWN)
             _wait(ed, lambda: b"not a regular" not in ed.screen(), "it outlived the next key")
+            ed.send(UP)
+            ed.send(b"e")
+            _wait(ed, lambda: b"[pipe: not a regular file]" in ed.screen(), "no reason for e")
 
 
 @test

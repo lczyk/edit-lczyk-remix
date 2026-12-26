@@ -376,8 +376,16 @@ impl View {
             }
             ViewerKey::Edit => {
                 if let Some(path) = selected {
-                    if let Ok(SourceSpec::File(path)) = spec_of(path) {
-                        return Step::Leave(Outcome::Edit { path, line: 0 });
+                    match spec_of(path) {
+                        Ok(SourceSpec::File(path)) => {
+                            return Step::Leave(Outcome::Edit { path, line: 0 });
+                        }
+                        Ok(_) => {}
+                        Err(e) => {
+                            let why = refusal(path, &e.to_string());
+                            drop(b);
+                            self.refuse(why);
+                        }
                     }
                 } else if let Some(path) = &self.file {
                     let (top, _) = b.resolve_visual_pos(Point { x: 0, y: self.offset.y });
@@ -539,7 +547,10 @@ impl View {
             let b = self.buf.borrow();
             (b.marked_rows(), (b.width(), self.body_h, self.wrap))
         };
-        let Some(rows) = rows else { return };
+        let Some(rows) = rows else {
+            self.revealing = false;
+            return;
+        };
         let shown = (0..self.body_h).contains(&(rows.start - self.offset.y));
         // Rewrapped, or in a lower window, the rows above the selected one
         // can push it off.
@@ -599,6 +610,7 @@ impl Stack {
         let Some(mut view) = self.under.pop() else { return false };
         view.show(self.top.offset.x);
         view.outdated_load = view.source.is_running();
+        view.next_poll = Instant::now();
         self.left = Some(std::mem::replace(&mut self.top, view));
         true
     }
@@ -644,7 +656,7 @@ pub(crate) fn run(spec: SourceSpec, opts: &Options) -> io::Result<Outcome> {
     mount::mount(mount_opts, |ctx| -> ControlFlow<()> {
         views.left = None;
         views.top.body_h = (ctx.size().height - 1).max(1);
-        let mut switched = false;
+        let mut keyed = false;
 
         // Keys are the viewer's, translated to scroll requests here. None
         // reach the textarea: a click focuses it, and a key or text it got
@@ -654,7 +666,7 @@ pub(crate) fn run(spec: SourceSpec, opts: &Options) -> io::Result<Outcome> {
         {
             ctx.set_input_consumed();
             let step = views.top.on_key(key, ctx);
-            switched = matches!(step, Step::Open(_) | Step::Back);
+            keyed = true;
             match step {
                 Step::Stay => {}
                 Step::Leave(how) => {
@@ -670,9 +682,9 @@ pub(crate) fn run(spec: SourceSpec, opts: &Options) -> io::Result<Outcome> {
             ctx.set_input_consumed();
         }
 
-        // Not in the frame that switches: a load landing in it would scroll
-        // from an offset the textarea has yet to take on.
-        let ticked = if switched { Ok(true) } else { views.tick() };
+        // Not in the frame of a key: a load landing in it would scroll from
+        // an offset the textarea has yet to take on.
+        let ticked = if keyed { Ok(true) } else { views.tick() };
         match ticked {
             Ok(false) => {}
             Ok(true) => ctx.needs_rerender(),

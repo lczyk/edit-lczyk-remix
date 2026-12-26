@@ -195,7 +195,9 @@ impl Source {
             Kind::Dir { path, opts, run, .. } => {
                 if run.is_none() {
                     let (path, opts) = (path.clone(), *opts);
-                    *run = Some(std::thread::spawn(move || listing::render(&path, opts)));
+                    let thread = std::thread::Builder::new();
+                    let started = thread.spawn(move || listing::render(&path, opts));
+                    *run = Some(started.map_err(|e| e.to_string())?);
                 }
                 Ok(())
             }
