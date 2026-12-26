@@ -403,6 +403,7 @@ impl View {
         }
         let Some(node) = rows.selected().filter(|n| n.open.is_some()).cloned() else { return };
         match std::fs::read_dir(&node.path) {
+            Ok(_) if node.open == Some(true) && !self.folding() => {}
             Ok(_) => self.fold(&node, true),
             Err(e) => self.refuse(refusal(&node.path, &e.to_string())),
         }
@@ -1225,9 +1226,16 @@ mod tests {
         views.open(&dir.join("sub/f.txt"), &opts);
         assert_eq!((views.under.len(), text(&views.top).as_str()), (2, "hello\n"));
         assert!(views.top.live && views.top.nested, "live as the listing it came from");
+        // static, and the first listing over before there is more to list.
+        views.under[0].live = false;
+        std::thread::sleep(Duration::from_millis(200));
+        std::fs::create_dir(dir.join("late")).unwrap();
         assert!(views.back() && views.back());
         assert_eq!(views.top.label, dir.display().to_string());
-        assert_eq!(status(&views.top), "*", "nothing would load it again if static");
+        assert_eq!(status(&views.top), "*");
+        let load = views.top.source.wait_up_to(Duration::from_secs(5)).unwrap();
+        views.top.land(load).unwrap();
+        assert!(text(&views.top).contains("late/"), "{}", text(&views.top));
 
         // reading a socket or a pipe may never end, and "gone" has no end at all.
         for name in ["sock", "gone"] {
