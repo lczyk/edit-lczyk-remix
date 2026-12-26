@@ -264,3 +264,19 @@ def a_pager_that_does_not_start_leaves_no_colour_behind():
             timeout=5,
         )
     expect(proc.stdout == b"fn main() {}\n", f"got: {proc.stdout!r}")
+
+
+@test
+def a_pager_is_a_tty_for_colour_and_no_more():
+    with tempfile.TemporaryDirectory() as tmp:
+        with open(os.path.join(tmp, "main.rs"), "w") as f:
+            f.write("fn main() {}\n")
+        for no_color, coloured in (("", True), ("1", False)):
+            proc = subprocess.run(
+                [EDIT_BIN, "--eat", "--paging=always", "main.rs"],
+                capture_output=True,
+                cwd=tmp,
+                env={**os.environ, "NO_COLOR": no_color, "FORCE_COLOR": "", "EAT_PAGER": "cat"},
+                timeout=5,
+            )
+            expect((b"\x1b[" in proc.stdout) == coloured, f"NO_COLOR={no_color}: {proc.stdout!r}")

@@ -14,7 +14,7 @@ use lsh::runtime::{ConflictTag, Runtime};
 use lsh_defs::{ASSEMBLY, CHARSETS, STRINGS};
 use stdext::arena::scratch_arena;
 
-use super::cli::{Cli, ColorMode, LineRange, PagingMode, prog_name, resolve_use_color};
+use super::cli::{Cli, LineRange, PagingMode, prog_name, resolve_use_color};
 use super::detect::head_bytes;
 use super::gutter_view;
 use super::listing::{self, Row};
@@ -244,12 +244,8 @@ pub(crate) fn run(sources: &[SourceSpec], cli: &Cli, line_range: Option<LineRang
         .then(resolve_pager)
         .flatten()
         .and_then(|path| open_pager_sink(&path, cli.wrap.resolve()).ok());
-    let use_color = match cli.color {
-        ColorMode::Never => false,
-        // through the pager pipe, stdout-is-tty would read false; treat paging
-        // as a tty for colour purposes. otherwise consult env + tty.
-        _ => pager.is_some() || resolve_use_color(cli.color, stdout_is_tty),
-    };
+    // The pager is what writes to the screen, whatever stdout is here.
+    let use_color = resolve_use_color(cli.color, stdout_is_tty || pager.is_some());
 
     // Tree branches follow the gutter: box drawing with colour, ascii without.
     let listing = listing::Opts { plain, depth: cli.tree.map(|t| t.0), ascii: !use_color };
