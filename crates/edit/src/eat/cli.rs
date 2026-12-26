@@ -53,8 +53,8 @@ Arguments:
                        -x, the command and its arguments
 
 Options:
-  -l, --language LANG  override syntax detection (required for stdin if no
-                       shebang)
+  -l, --language LANG  override syntax detection (stdin and commands have
+                       only their content to go by)
   -p, --plain          no highlighting, decorations, or paging -- act like cat
   -n, --number         show line numbers
       --line-range R   N | N: | :M | N:M
@@ -322,9 +322,14 @@ pub(crate) fn parse_cli(via_eat_flag: bool) -> Cli {
         eprintln!("{}: empty argv", prog_name());
         std::process::exit(1);
     };
+    let mut args = args.to_vec();
+    if via_eat_flag && let Some(i) = args.iter().position(|a| a == "--eat") {
+        // How `edit --eat` got here, not an option of eat's.
+        args.remove(i);
+    }
     let invoked = if via_eat_flag { format!("{argv0} --eat") } else { argv0.clone() };
 
-    match parse_argv(args, via_eat_flag, PollInterval::from_env()) {
+    match parse_argv(&args, PollInterval::from_env()) {
         Ok(Parsed::Run(cli)) => cli,
         Ok(Parsed::Help) => {
             print!("Usage: {invoked} [OPTIONS] [--] [FILES...]\n\n{HELP}");
@@ -387,11 +392,7 @@ const OPTIONS: [(Opt, Option<char>, &str, Takes); 13] = [
 
 /// `args` is the argv after the program name; `watch_default` is what a
 /// bare `-w` polls at. An option given twice takes its last value.
-pub(crate) fn parse_argv(
-    args: &[String],
-    via_eat_flag: bool,
-    watch_default: PollInterval,
-) -> Result<Parsed, String> {
+pub(crate) fn parse_argv(args: &[String], watch_default: PollInterval) -> Result<Parsed, String> {
     if asks_for_help(args) {
         return Ok(Parsed::Help);
     }
@@ -402,8 +403,6 @@ pub(crate) fn parse_argv(
         if arg == "--" {
             cli.files.extend_from_slice(rest);
             break;
-        } else if via_eat_flag && arg == "--eat" {
-            // How `edit --eat` got here, not an option of eat's.
         } else if let Some(long) = arg.strip_prefix("--") {
             let (name, value) = match long.split_once('=') {
                 Some((name, value)) => (name, Some(value)),
@@ -441,10 +440,9 @@ fn asks_for_help(args: &[String]) -> bool {
 }
 
 /// The letters after a single dash, `wT` or `nw2sT`. What follows an
-/// option that takes a value is that value if all of it is one. For an
-/// optional value it may also be just the front of it, and the letters go
-/// on from there. Only the last option can take the next token. True if
-/// one of the letters asked for help.
+/// option that needs a value is that value. An optional value is as much
+/// of it as parses, and the letters go on from there. Only the last option
+/// can take the next token. True if one of the letters asked for help.
 fn parse_cluster(
     cli: &mut Cli,
     cluster: &str,
@@ -461,9 +459,6 @@ fn parse_cluster(
                 format!("unrecognized option '-{c}' in '-{cluster}'")
             });
         };
-        if opt == Opt::Help {
-            return Ok(true);
-        }
         let shown = format!("-{c}");
         if let Some(value) = letters.strip_prefix('=') {
             if takes == Takes::Nothing {
@@ -471,6 +466,9 @@ fn parse_cluster(
             }
             cli.set(opt, &shown, value)?;
             return Ok(false);
+        }
+        if opt == Opt::Help {
+            return Ok(true);
         }
         match takes {
             Takes::Nothing => cli.switch(opt),
@@ -493,29 +491,11 @@ fn parse_cluster(
     Ok(false)
 }
 
-/// How much of `letters` is the value of the optional-value option before
-/// it: all of it if it parses, else a leading number (with its unit, for a
-/// duration), else none.
+/// How much of the front of `letters` is the value of the optional-value
+/// option before it: as much as parses, or none.
 fn attached_value_len(opt: Opt, letters: &str) -> usize {
-    if opt.accepts(letters) {
-        return letters.len();
-    }
-    let number = |decimal: bool| {
-        letters
-            .find(|c: char| !(c.is_ascii_digit() || (decimal && c == '.')))
-            .unwrap_or(letters.len())
-    };
-    match opt {
-        Opt::Watch => match number(true) {
-            0 => 0,
-            n => {
-                let unit = ["ms", "s", "m"].into_iter().find(|u| letters[n..].starts_with(u));
-                n + unit.map_or(0, str::len)
-            }
-        },
-        Opt::Tree => number(false),
-        _ => 0,
-    }
+    let ends = letters.char_indices().map(|(i, c)| i + c.len_utf8());
+    ends.rev().find(|&n| opt.accepts(&letters[..n])).unwrap_or(0)
 }
 
 impl Opt {
@@ -578,7 +558,8 @@ impl Cli {
         rest: &mut &[String],
         watch_default: PollInterval,
     ) -> Result<(), String> {
-        let next = rest.first();
+        // `--` ends the options, so it is never the value of one.
+        let next = rest.first().filter(|n| *n != "--");
         match (takes, next) {
             (Takes::Nothing, _) => self.switch(opt),
             (Takes::Value, None) => return Err(format!("option '{shown}' needs a value")),
@@ -620,7 +601,7 @@ mod tests {
     const SECOND: PollInterval = PollInterval(PollInterval::DEFAULT);
 
     fn try_parse(parts: &[&str]) -> Result<Parsed, String> {
-        parse_argv(&argv(parts), false, SECOND)
+        parse_argv(&argv(parts), SECOND)
     }
 
     fn parse(parts: &[&str]) -> Cli {
@@ -688,7 +669,9 @@ mod tests {
         for form in ["-w=", "-w0", "-wjunk", "--watch=junk", "-L=junk", "--color=", "-T0"] {
             assert!(try_parse(&[form, "a.txt"]).is_err(), "{form}");
         }
-        for form in ["-n=1", "--plain=1", "-nw=junk", "-l", "--color", "-q", "-nq", "--bogus"] {
+        for form in
+            ["-n=1", "--plain=1", "-nw=junk", "-l", "--color", "-q", "-nq", "--bogus", "-nh=1"]
+        {
             assert!(try_parse(&[form]).is_err(), "{form}");
         }
     }
@@ -707,7 +690,7 @@ mod tests {
             }),
             (&["-w1mT"], Cli { watch: secs(60), tree: all, ..Cli::default() }),
             (&["-T2w"], Cli { watch: secs(1), tree: Some(TreeDepth(2)), ..Cli::default() }),
-            (&["-Tall"], Cli { tree: all, ..Cli::default() }),
+            (&["-Tallw"], Cli { watch: secs(1), tree: all, ..Cli::default() }),
             // the last one still reads the next token, and only the last.
             (&["-Tw", "2s"], Cli { watch: secs(2), tree: all, ..Cli::default() }),
             (
@@ -728,7 +711,7 @@ mod tests {
         for (_, short, long, takes) in OPTIONS {
             let line = HELP
                 .lines()
-                .find(|l| l.trim_start().starts_with('-') && l.contains(&format!("--{long}")))
+                .find(|l| l.split_whitespace().take(2).any(|w| w == format!("--{long}")))
                 .unwrap_or_else(|| panic!("--{long} is not in the help"));
             if let Some(c) = short {
                 assert!(line.trim_start().starts_with(&format!("-{c}, ")), "{line}");
@@ -750,17 +733,10 @@ mod tests {
         assert_eq!(try_parse(&["-x", "-h", "--", "ls"]), Ok(Parsed::Help));
         assert_eq!(parse(&["-x", "--", "ls", "--help"]).files, argv(&["ls", "--help"]));
         assert_eq!(parse(&["--", "-h"]).files, argv(&["-h"]));
+        // the separator is not the language, so what follows it is a path.
+        assert!(try_parse(&["-l", "--", "--help"]).is_err());
         // a word, not an option.
         assert_eq!(parse(&["-x", "git", "help"]).files, argv(&["git", "help"]));
-    }
-
-    #[test]
-    fn the_eat_flag_is_dropped_only_when_injected() {
-        let with = |args: &[&str]| parse_argv(&argv(args), true, SECOND);
-        let files = |files: &[&str]| Ok(Parsed::Run(Cli { files: argv(files), ..Cli::default() }));
-        assert_eq!(with(&["--eat", "a.txt"]), files(&["a.txt"]));
-        assert_eq!(with(&["--", "--eat"]), files(&["--eat"]));
-        assert!(try_parse(&["--eat", "a.txt"]).is_err());
     }
 
     /// Every argv up to four tokens over the alphabet the parser can trip

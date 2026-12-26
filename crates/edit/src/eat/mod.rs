@@ -107,7 +107,8 @@ pub fn main(via_eat_flag: bool) -> Next {
         Ok(plan) => plan,
         Err(usage) => {
             let prog = prog_name();
-            eprintln!("{prog}: {}", usage.message(&prog));
+            let invoked = if via_eat_flag { format!("{prog} --eat") } else { prog.clone() };
+            eprintln!("{prog}: {}", usage.message(&invoked));
             return Next::Exit(ExitCode::from(2));
         }
     };

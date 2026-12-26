@@ -47,8 +47,6 @@
 #      THE SYSTEM SHALL list the working directory, as if given `DIR`.
 
 ALPHABET = ['-w', '2s', '-x', '-n', '-nw', '-wn', '--', '-', 'FILE', 'DIR', '-q']
-# the letters of each token that is options at all.
-LETTERS = {'-w': 'w', '-x': 'x', '-n': 'n', '-nw': 'nw', '-wn': 'wn'}
 MAX_TOKENS = 4
 DEFAULT_MS = 1000
 
@@ -91,8 +89,11 @@ atomic func consume(t):
         mode = Mode.POS                        # C3
     elif t == '-':
         files.append('-')                      # C5
-    elif t in LETTERS:                         # C7
-        for c in LETTERS[t].elems():
+    elif t == '-q':
+        done = True                            # C6
+        outcome = Outcome.REJECTED
+    elif t.startswith('-'):                    # C7
+        for c in t[1:].elems():
             if want_dur:                       # C2: not last, so no value
                 want_dur = False
                 watch = DEFAULT_MS
@@ -102,9 +103,6 @@ atomic func consume(t):
                 cmd_mode = True                # C1
             else:
                 number = True
-    elif t.startswith('-'):
-        done = True                            # C6
-        outcome = Outcome.REJECTED
     else:
         files.append(t)
 
@@ -172,9 +170,10 @@ always assertion DashIsAlwaysAPositional:   # C5
 
 always assertion FlagsOnlyFromOptionsMode:   # C1, C2, C7
     opts = argv[0:argv.index('--')] if '--' in argv else argv
-    given = [c for t in opts for c in LETTERS.get(t, '').elems()]
-    return (cmd_mode == ('x' in given) and number == ('n' in given)
-            and (watch != None or want_dur) == ('w' in given))
+    x = '-x' in opts
+    n = '-n' in opts or '-nw' in opts or '-wn' in opts
+    w = '-w' in opts or '-nw' in opts or '-wn' in opts
+    return cmd_mode == x and number == n and (watch != None or want_dur) == w
 
 always assertion WatchNeverStreams:   # D2
     return not done or watch == None or outcome != Outcome.STREAM

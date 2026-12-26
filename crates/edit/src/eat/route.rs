@@ -141,7 +141,7 @@ mod tests {
     fn cli(flags: &[&str], files: &[&str]) -> Cli {
         let own = |parts: &[&str]| parts.iter().map(|s| s.to_string()).collect::<Vec<_>>();
         let default = PollInterval(PollInterval::DEFAULT);
-        match parse_argv(&own(flags), false, default) {
+        match parse_argv(&own(flags), default) {
             Ok(Parsed::Run(cli)) => Cli { files: own(files), ..cli },
             other => panic!("{flags:?}: {other:?}"),
         }
