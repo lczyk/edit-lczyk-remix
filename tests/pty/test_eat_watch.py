@@ -171,3 +171,23 @@ def keys_between_polls_do_not_put_them_off():
                 pause(0.05)
             seen = set(re.findall(rb"v(\d\d)", ed.plain))
             expect(len(seen) >= 6, f"polled {len(seen)} times in 4.4s at 600ms")
+
+
+@test
+def shift_w_turns_the_live_view_on_and_off():
+    with tempfile.TemporaryDirectory() as d:
+        path = os.path.join(d, "doc.txt")
+        _write(path, _numbered(5, "v1"))
+        env = {"EAT_WATCH_INTERVAL_MS": "200"}
+        with Edit(["--eat", "--color", "never", "doc.txt"], cols=120, rows=8, env=env, cwd=d) as ed:
+            expect(b"live" not in ed.screen(), "live without being asked")
+            ed.send(b"W")
+            expect(b"live 200ms" in ed.screen(), "W did not turn the live view on")
+            _write(path, _numbered(5, "v2"))
+            expect(_settles_on(ed, b"line 000 v2"), "the change was not picked up")
+            ed.send(b"W")
+            expect(b"live" not in ed.screen(), "W did not turn the live view off")
+            _write(path, _numbered(5, "v3"))
+            pause(0.6)
+            expect(b"v3" not in ed.screen(), "still loading with the live view off")
+            ed.send(b"q")

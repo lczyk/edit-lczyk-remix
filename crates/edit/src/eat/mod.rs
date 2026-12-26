@@ -35,7 +35,9 @@ use std::path::PathBuf;
 use std::process::ExitCode;
 use std::time::Duration;
 
-use cli::{Cli, LineRange, parse_cli, parse_line_range, prog_name, resolve_use_color};
+use cli::{
+    Cli, LineRange, PollInterval, parse_cli, parse_line_range, prog_name, resolve_use_color,
+};
 use route::{Env, Plan, SourceSpec};
 
 use crate::helpers::CoordType;
@@ -57,7 +59,8 @@ fn run_viewer(spec: SourceSpec, watch: Option<Duration>, cli: &Cli) -> Next {
         numbers: cli.number,
         use_color,
         wrap: cli.wrap.resolve(),
-        watch,
+        live: watch.is_some(),
+        interval: watch.unwrap_or_else(|| PollInterval::from_env().0),
         // Tree branches follow the colour choice, as in the stream.
         listing: listing::Opts { plain: false, depth: cli.tree.map(|t| t.0), ascii: !use_color },
     };

@@ -8,7 +8,7 @@
 //! when the source's probe says so; live (`-w`), it loads whenever the
 //! source may have changed. The view never asks what kind of source it
 //! has: a load is started and polled, and lands when it lands. The model
-//! of both modes is in `doc/spec/eat-viewer.fizz`.
+//! of both modes is in `doc/spec/eat-viewer.fizz`. `W` switches between them.
 //!
 //! Long lines wrap by default (`--wrap`); `w` toggles, and Left/Right
 //! (or `h`/`l`) scroll horizontally while wrap is off.
@@ -72,14 +72,16 @@ pub(crate) struct Options {
     pub(crate) numbers: bool,
     pub(crate) use_color: bool,
     pub(crate) wrap: bool,
-    /// `-w`: the view is live, polled this often.
-    pub(crate) watch: Option<Duration>,
+    /// `-w`: views start out live.
+    pub(crate) live: bool,
+    /// How often a live view polls, `-w`'s value or its default.
+    pub(crate) interval: Duration,
     pub(crate) listing: listing::Opts,
 }
 
 /// One source on screen, and everything the reader did to it.
 ///
-/// Live, every interval the source is probed and, unless the probe says
+/// Live (`-w`, or `W` since), every interval the source is probed and, unless the probe says
 /// nothing changed, loaded again as if `r` had been pressed. Static, the
 /// probe only raises the `M` (modified) status, and a source without a
 /// probe is not touched until `r`.
@@ -100,11 +102,12 @@ struct View {
     lang: Option<&'static Language>,
     numbers: bool,
     wrap: bool,
-    watch: Option<Duration>,
+    live: bool,
+    interval: Duration,
     marker: Marker,
     /// The first load has yet to land; failing, it leaves nothing to show.
     first_pending: bool,
-    last_poll: Instant,
+    next_poll: Instant,
     header: String,
     /// The textarea's top visual row as last painted: what the reader sees
     /// when they press a key.
@@ -163,10 +166,11 @@ impl View {
             lang,
             numbers: opts.numbers,
             wrap: opts.wrap,
-            watch: opts.watch.map(|w| w.max(floor)),
+            live: opts.live,
+            interval: opts.interval.max(floor),
             marker: Marker::None,
             first_pending: true,
-            last_poll: Instant::now(),
+            next_poll: Instant::now(),
             header: String::new(),
             top_row: 0,
         };
@@ -174,7 +178,7 @@ impl View {
         if let Some(load) = view.source.wait_up_to(RUN_GRACE) {
             view.land(load)?;
         }
-        view.last_poll = Instant::now();
+        view.polled();
         view.refresh_header();
         Ok(view)
     }
@@ -223,6 +227,11 @@ impl View {
                 b.request_top_row(TopRow::At(top));
                 ctx.needs_rerender();
             }
+            ViewerKey::ToggleWatch => {
+                drop(b);
+                self.toggle_live();
+                ctx.needs_rerender();
+            }
             // A load already in flight is the reload; nothing more.
             ViewerKey::Reload if self.source.is_running() => {}
             ViewerKey::Reload => {
@@ -230,7 +239,7 @@ impl View {
                 // Past the first load, which was in flight until it landed,
                 // a failure is a note.
                 let _ = self.reload(RUN_GRACE);
-                self.last_poll = Instant::now();
+                self.polled();
                 self.refresh_header();
                 ctx.needs_rerender();
             }
@@ -249,6 +258,17 @@ impl View {
         Step::Stay
     }
 
+    /// Turned on, the source is polled at once: what the static view had
+    /// only marked as modified is loaded.
+    fn toggle_live(&mut self) {
+        self.live = !self.live;
+        self.polled();
+        if self.live {
+            self.next_poll = Instant::now();
+        }
+        self.refresh_header();
+    }
+
     /// Take in a load that has landed, and poll the source when that is
     /// due. True if there is something new to paint; an error if the first
     /// load failed.
@@ -259,7 +279,7 @@ impl View {
         // is in flight.
         if let Some(load) = self.source.poll() {
             self.land(load)?;
-            self.last_poll = Instant::now();
+            self.polled();
             touched = true;
         }
 
@@ -267,22 +287,22 @@ impl View {
         // but a clean "unchanged" is loaded again. Static, the probe only
         // moves the marker, and a source without one is left alone (there
         // is nothing cheap to ask it).
-        if !self.source.is_running() && self.last_poll.elapsed() >= self.poll_interval() {
+        if !self.source.is_running() && Instant::now() >= self.next_poll {
             let before = self.marker.clone();
-            match (self.watch.is_some(), self.source.probe()) {
+            match (self.live, self.source.probe()) {
                 (true, Probe::Changed | Probe::Unknown) => {
                     self.reload(Duration::ZERO)?;
                     touched = true;
                 }
-                (true, Probe::Unchanged) | (false, Probe::Unknown) => {}
-                (false, _) if matches!(self.marker, Marker::Note(_)) => {}
+                (false, Probe::Unknown) => {}
+                (_, _) if matches!(self.marker, Marker::Note(_)) => {}
                 (false, Probe::Changed) => self.marker = Marker::Modified,
-                (false, Probe::Unchanged) => self.marker = Marker::None,
+                (_, Probe::Unchanged) => self.marker = Marker::None,
             }
             touched |= self.marker != before;
             // Counted from here, or a listing slower than the interval
             // would find the next poll due in the frame that follows.
-            self.last_poll = Instant::now();
+            self.polled();
         }
 
         if touched {
@@ -291,24 +311,22 @@ impl View {
         Ok(touched)
     }
 
-    fn poll_interval(&self) -> Duration {
-        self.watch.unwrap_or(STATIC_POLL)
+    /// The next poll is an interval from now.
+    fn polled(&mut self) {
+        let interval = if self.live { self.interval } else { STATIC_POLL };
+        self.next_poll = Instant::now() + interval;
     }
 
     /// When the loop has to wake for [`View::tick`], input or not.
     fn next_wake(&self) -> Instant {
-        if self.source.is_running() {
-            Instant::now() + RUN_POLL
-        } else {
-            self.last_poll + self.poll_interval()
-        }
+        if self.source.is_running() { Instant::now() + RUN_POLL } else { self.next_poll }
     }
 
     fn refresh_header(&mut self) {
         self.header = snapshot_header(
             &self.label,
             &self.marker,
-            self.watch,
+            self.live.then_some(self.interval),
             self.source.is_running(),
             self.file.is_some(),
         );
@@ -452,7 +470,7 @@ fn settle_language(b: &mut TextBuffer) -> &'static Language {
 fn snapshot_header(
     path_label: &str,
     marker: &Marker,
-    watch: Option<Duration>,
+    live: Option<Duration>,
     running: bool,
     editable: bool,
 ) -> String {
@@ -466,13 +484,13 @@ fn snapshot_header(
         Marker::Modified => 'M',
         Marker::None => '-',
     };
-    let live = match watch {
+    let live = match live {
         Some(every) => format!("live {}ms, ", every.as_millis()),
         None => String::new(),
     };
     let edit = if editable { "e edit, " } else { "" };
     format!(
-        "{lead}{path_label} @ {}  ({live}{status}; q exit, {edit}r reload, w wrap, arrows/g/G/PgUp/PgDn scroll)",
+        "{lead}{path_label} @ {}  ({live}{status}; q exit, {edit}r reload, w wrap, W watch, arrows/g/G/PgUp/PgDn scroll)",
         format_clock(),
     )
 }
@@ -522,18 +540,31 @@ mod tests {
         Ok(Load::New(Snapshot { content, failure: None }))
     }
 
-    #[test]
-    fn a_failed_read_is_an_error_on_the_first_load_and_a_note_after() {
-        let opts = Options {
+    fn opts() -> Options {
+        Options {
             language: None,
             numbers: false,
             use_color: false,
             wrap: false,
-            watch: None,
+            live: false,
+            interval: Duration::from_secs(3600),
             listing: listing::Opts::default(),
-        };
+        }
+    }
+
+    fn text(view: &View) -> String {
+        String::from_utf8_lossy(view.buf.borrow().read_forward(0)).into_owned()
+    }
+
+    fn scratch_file(tag: &str) -> PathBuf {
+        let name = format!("eat-view-{tag}-{}", std::process::id());
+        std::env::temp_dir().join(name)
+    }
+
+    #[test]
+    fn a_failed_read_is_an_error_on_the_first_load_and_a_note_after() {
         let spec = SourceSpec::File(concat!(env!("CARGO_MANIFEST_DIR"), "/Cargo.toml").into());
-        let mut view = View::open(spec, &opts).unwrap();
+        let mut view = View::open(spec, &opts()).unwrap();
         assert!(view.land(broken()).is_ok());
         assert!(matches!(view.marker, Marker::Note(_)));
         assert!(view.buf.borrow().is_read_only());
@@ -541,6 +572,41 @@ mod tests {
             view.first_pending = true;
             assert!(view.land(load).is_err());
         }
-        assert!(View::open(SourceSpec::File("/nonexistent/x".into()), &opts).is_err());
+        assert!(View::open(SourceSpec::File("/nonexistent/x".into()), &opts()).is_err());
+    }
+
+    #[test]
+    fn turning_live_on_loads_what_the_static_view_had_marked() {
+        let path = scratch_file("toggle");
+        std::fs::write(&path, "one\n").unwrap();
+        let mut view = View::open(SourceSpec::File(path.clone()), &opts()).unwrap();
+        let due = |view: &mut View| {
+            view.next_poll = Instant::now();
+            view.tick().unwrap()
+        };
+        std::fs::write(&path, "one\ntwo\n").unwrap();
+        assert!(due(&mut view));
+        assert_eq!((&view.marker, text(&view).as_str()), (&Marker::Modified, "one\n"));
+
+        view.toggle_live();
+        assert!(view.tick().unwrap(), "no poll until the interval was up");
+        assert_eq!((&view.marker, text(&view).as_str()), (&Marker::None, "one\ntwo\n"));
+        assert!(view.header.contains("live 3600000ms"), "{}", view.header);
+
+        // off again, a change is only marked.
+        view.toggle_live();
+        assert!(!view.header.contains("live"), "{}", view.header);
+        std::fs::write(&path, "three\n").unwrap();
+        assert!(!view.tick().unwrap(), "turning live off polled");
+        assert!(due(&mut view));
+        assert_eq!((&view.marker, text(&view).as_str()), (&Marker::Modified, "one\ntwo\n"));
+
+        // a file put back as it was leaves nothing to load, or to mark.
+        view.source.start().unwrap();
+        let _ = view.source.poll();
+        view.toggle_live();
+        assert!(view.tick().unwrap());
+        assert_eq!(view.marker, Marker::None);
+        std::fs::remove_file(&path).unwrap();
     }
 }

@@ -25,6 +25,8 @@ pub(crate) enum ViewerKey {
     SelectAll,
     /// Bare `w` -- toggle word wrap.
     ToggleWrap,
+    /// `W` -- turn the live view on or off.
+    ToggleWatch,
     /// `r` -- load the source again.
     Reload,
     /// Bare `e` -- open the file in the editor.
@@ -66,7 +68,7 @@ pub(crate) fn classify(k: InputKey) -> Option<ViewerKey> {
     } else if bare == vk::A && primary {
         Some(ViewerKey::SelectAll)
     } else if bare == vk::W {
-        Some(ViewerKey::ToggleWrap)
+        Some(if shifted { ViewerKey::ToggleWatch } else { ViewerKey::ToggleWrap })
     } else if bare == vk::R {
         Some(ViewerKey::Reload)
     } else if k == vk::E {
@@ -141,10 +143,11 @@ mod tests {
     }
 
     #[test]
-    fn ctrl_w_quits_but_bare_w_wraps() {
+    fn ctrl_w_quits_but_w_wraps_and_shift_w_watches() {
         assert_eq!(key(kbmod::CTRL | vk::Q), Some(ViewerKey::Quit));
         assert_eq!(key(kbmod::CTRL | vk::W), Some(ViewerKey::Quit));
         assert_eq!(key(vk::W), Some(ViewerKey::ToggleWrap));
+        assert_eq!(key(vk::W.with_modifiers(kbmod::SHIFT)), Some(ViewerKey::ToggleWatch));
     }
 
     #[test]

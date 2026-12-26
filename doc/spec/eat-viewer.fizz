@@ -10,12 +10,15 @@ action_options:
     max_actions: 2
   SourceVanish:
     max_actions: 2
+  PressW:
+    max_actions: 2
 ---
 
 # eat viewer: reload / watch / exec -- a fizzbee model.
 #
 # This models the tty viewer's reload state machine: the static view
-# (`eat FILE`, `eat -x -- CMD`) and the live view (`-w`). The cli parsing
+# (`eat FILE`, `eat -x -- CMD`) and the live view (`-w`, or `W` pressed in
+# a static one). The cli parsing
 # is a pure function and is not modelled; see doc/src/eat.md for that.
 #
 # Run it with the docker image (no local install needed):
@@ -36,18 +39,19 @@ action_options:
 #   (`eat -x -- CMD`). both are read in full on every load.
 # - "buffer" is what the viewer shows.
 # - "load" = read the source, replace the buffer, keep the viewport.
+# - "live" = `-w` was given, or `W` turned it on since.
 #
 # R1:  THE SYSTEM SHALL load the source once at startup; a command is
 #      started at startup and loaded when it returns.
 # R2:  WHEN the user presses `r`, THE SYSTEM SHALL load the source; for a
 #      command that is already running, nothing.
-# R3:  WHILE `-w` is given, WHEN the poll interval elapses and the source
+# R3:  WHILE live, WHEN the poll interval elapses and the source
 #      differs from the buffer, THE SYSTEM SHALL load the source.
-# R3b: WHILE `-w` is given, WHEN the poll interval elapses and the source
+# R3b: WHILE live, WHEN the poll interval elapses and the source
 #      equals the buffer, THE SYSTEM SHALL NOT touch the buffer.
-# R4:  WHILE `-w` is not given, THE SYSTEM SHALL NOT load the source without
+# R4:  WHILE not live, THE SYSTEM SHALL NOT load the source without
 #      the user pressing `r`.
-# R5:  WHILE `-w` is not given, WHEN the poll interval elapses and the source
+# R5:  WHILE not live, WHEN the poll interval elapses and the source
 #      differs from the buffer, THE SYSTEM SHALL show a "modified" marker.
 # R5b: WHEN the buffer is loaded, THE SYSTEM SHALL clear the "modified" marker.
 # R6:  WHEN a load is performed, THE SYSTEM SHALL keep the viewport's top row,
@@ -58,12 +62,17 @@ action_options:
 # R7b: WHEN a load succeeds, THE SYSTEM SHALL clear the "error" marker.
 # R8:  THE SYSTEM SHALL ensure the viewport's top row is always inside the
 #      buffer.
-# R9:  WHILE `-w` is given, THE SYSTEM SHALL ensure the buffer eventually
+# R9:  WHILE live, THE SYSTEM SHALL ensure the buffer eventually
 #      matches the source whenever the source stops changing.
 # R10: THE SYSTEM SHALL run at most one command at a time; a poll that
 #      finds one running leaves everything as it is.
-# R11: WHILE the source is a command and `-w` is not given, THE SYSTEM
+# R11: WHILE the source is a command and the view is not live, THE SYSTEM
 #      SHALL NOT run the command on a poll.
+# R12: WHEN the user presses `W`, THE SYSTEM SHALL turn live on or off.
+# R12b: WHEN `W` turns live on, THE SYSTEM SHALL poll at once, so that a
+#      "modified" marker never outlives the static view it belongs to.
+# R12c: WHEN `W` turns live off, THE SYSTEM SHALL leave the buffer, the
+#      marker and a command in flight alone.
 #
 # Decisions the model forced, not stated in the requirements:
 # - the marker is a snapshot taken at the tick, so it can lag the source by
@@ -93,7 +102,7 @@ LEN = {0: 1, 1: 5, 2: 1, 3: 3}
 BODY = 2
 
 Marker = enum('NONE', 'MODIFIED', 'ERROR')
-Act = enum('INIT', 'SOURCE_CHANGE', 'SOURCE_VANISH', 'TICK', 'PRESS_R', 'SCROLL', 'FINISH')
+Act = enum('INIT', 'SOURCE_CHANGE', 'SOURCE_VANISH', 'TICK', 'PRESS_R', 'PRESS_W', 'SCROLL', 'FINISH')
 
 action Init:
     live = oneof [False, True]
@@ -104,7 +113,6 @@ action Init:
     marker = Marker.NONE
     last = Act.INIT
     loads = 0
-    r_presses = 0
     in_flight = False
     # R1: startup load, inlined because funcs cannot see globals from Init.
     # a command only starts here; Finish loads it.
@@ -129,12 +137,17 @@ atomic action SourceVanish:
 # --- user ---------------------------------------------------------------
 
 atomic action PressR:             # R2
-    r_presses += 1
     last = Act.PRESS_R
     if cmd:
         in_flight = True           # a run already in flight: nothing more
     else:
         load()
+
+atomic action PressW:             # R12
+    live = not live
+    last = Act.PRESS_W
+    if live:
+        poll()                     # R12b
 
 atomic action Scroll:
     top = oneof range(LEN[buf])
@@ -144,6 +157,9 @@ atomic action Scroll:
 
 atomic fair action Tick:
     last = Act.TICK
+    poll()
+
+atomic func poll():
     if cmd:
         if live and not in_flight:
             in_flight = True       # R3 for a command: start a run (R10, R11)
@@ -153,7 +169,8 @@ atomic fair action Tick:
             marker = Marker.ERROR  # R7, even without a change
         elif disk != buf:
             load()                 # R3
-        # R3b: equal -> nothing
+        elif marker == Marker.MODIFIED:
+            marker = Marker.NONE   # R12b; the buffer is untouched (R3b)
     else:
         if disk == None:
             marker = Marker.ERROR
@@ -184,8 +201,24 @@ atomic func load():
 always assertion TopInsideBuffer:      # R8
     return 0 <= top and top < LEN[buf]
 
-always assertion StaticLoadsOnlyOnR:   # R4 (the init load is the +1)
-    return live or loads <= r_presses + 1
+# R4. a command started while live may still land after (R12c).
+transition assertion StaticLoadsOnlyOnR(before, after):
+    if after.loads == before.loads or before.live or after.last == Act.PRESS_R:
+        return True
+    return after.last == Act.FINISH or (after.last == Act.PRESS_W and after.live)
+
+transition assertion TurningLiveOffIsQuiet(before, after):   # R12c
+    if after.last != Act.PRESS_W or after.live:
+        return True
+    return (after.buf == before.buf and after.marker == before.marker
+            and after.in_flight == before.in_flight)
+
+transition assertion TurningLiveOnPolls(before, after):   # R12b
+    if after.last != Act.PRESS_W or not after.live:
+        return True
+    if after.cmd:
+        return after.in_flight
+    return after.disk == after.buf or (after.disk == None and after.marker == Marker.ERROR)
 
 # the marker is a snapshot taken at the tick, so between ticks it may lag
 # the source by up to one poll interval. the property is on the tick.
@@ -207,7 +240,7 @@ always assertion LiveNeverShowsModified:
 transition assertion BufferOnlyChangesOnLoad(before, after):
     if after.buf == before.buf:
         return True
-    return after.last in [Act.PRESS_R, Act.TICK, Act.FINISH] and after.loads == before.loads + 1
+    return after.last in [Act.PRESS_R, Act.PRESS_W, Act.TICK, Act.FINISH] and after.loads == before.loads + 1
 
 transition assertion TickWhileRunningIsQuiet(before, after):   # R10
     if not before.in_flight or after.last != Act.TICK:
@@ -241,6 +274,9 @@ transition assertion NoSpuriousLoad(before, after):   # R3b
     if after.loads == before.loads:
         return True
     return before.disk != before.buf or after.last == Act.PRESS_R or (before.cmd and before.loads == 0)
+
+exists assertion LiveTurnedOnOverAModifiedFile:
+    return live and last == Act.PRESS_W and loads == 2 and not cmd
 
 always eventually assertion LiveCatchesUp:   # R9
     return not live or disk == None or buf == disk
