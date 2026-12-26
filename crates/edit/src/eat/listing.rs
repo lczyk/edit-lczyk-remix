@@ -357,7 +357,8 @@ fn read_entry(dirent: io::Result<fs::DirEntry>) -> io::Result<Entry> {
 /// followed, so the walk can't loop; an unreadable level just ends it.
 fn follow_sole_subdirs(path: &mut PathBuf) -> Vec<String> {
     let mut chain = Vec::new();
-    while let Some(name) = sole_subdir(path) {
+    // `.git` gets a row of its own, for the tree to show and not enter.
+    while let Some(name) = sole_subdir(path).filter(|name| name != ".git") {
         path.push(&name);
         chain.push(name.to_string_lossy().into_owned());
     }
@@ -365,6 +366,9 @@ fn follow_sole_subdirs(path: &mut PathBuf) -> Vec<String> {
 }
 
 fn sole_subdir(dir: &Path) -> Option<OsString> {
+    if dir.ends_with(".git") {
+        return None;
+    }
     let mut it = fs::read_dir(dir).ok()?;
     let only = it.next()?.ok()?;
     if it.next().is_some() || !only.file_type().ok()?.is_dir() {
@@ -859,6 +863,14 @@ mod tests {
         fs::create_dir_all(dir.join("top/a")).unwrap();
         fs::create_dir(dir.join("top/b")).unwrap();
         assert_eq!(texts(&dir, true), ["dot/", "one/two/", "top/"]);
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn a_chain_ends_before_a_git_directory() {
+        let dir = scratch_dir("chain-git");
+        fs::create_dir_all(dir.join("fresh/.git/objects")).unwrap();
+        assert_eq!(tree(&dir, usize::MAX), ["`-- fresh/", "    `-- .git/"]);
         fs::remove_dir_all(&dir).unwrap();
     }
 

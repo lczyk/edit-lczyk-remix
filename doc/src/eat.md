@@ -229,7 +229,7 @@ viewer shows the same rows in the same colours. `-T` makes it a tree (see
   directories and shows its target.
 - A directory whose only entry is another directory is shown with it,
   `foo/bar/baz/`, down to the first directory that holds something else --
-  several entries, a file, a symlink, or nothing. Symlinks are never
+  several entries, a file, a symlink, a `.git`, or nothing. Symlinks are never
   expanded. The git column covers everything under the whole path.
 - Size in decimal units, like `eza`, at most four characters wide.
   Directories and symlinks show `-`.
@@ -266,7 +266,7 @@ sees them; a terminal gets box drawing):
   two levels, and `-T 1` is the flat listing.
 - `.git` and directories git ignores are shown but not entered, so
   `target/` and `node_modules/` stay one row. Outside a repository nothing
-  is pruned. Symlinks are never followed.
+  else is pruned. Symlinks are never followed.
 - A collapsed chain (`foo/bar/baz/`) is one row, and its entries follow it.
 - The git column still sums up: a directory shows the most notable status
   anywhere below it, down to the leaves, whether or not they are listed.

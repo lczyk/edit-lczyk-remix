@@ -41,7 +41,7 @@
 #      argv; it never streams.
 # D3:  THE SYSTEM SHALL take the viewer only on a tty.
 # D4:  WHILE exec mode is not set, THE SYSTEM SHALL take the viewer only for a
-#      single positional that is not `-`; for a directory, only while watch
+#      single positional, given or implied (D5), that is not `-`; for a directory, only while watch
 #      is set.
 # D5:  WHILE exec mode is not set, WHEN there are no positionals, THE SYSTEM
 #      SHALL read stdin if it is piped, as if given `-`, and list the
