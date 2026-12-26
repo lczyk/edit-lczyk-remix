@@ -146,7 +146,10 @@ repository). The header says `live 500ms` while it is on. A command slower
 than the interval runs again one interval after it returns; polls that find
 it still running do nothing.
 
-Live mode needs the viewer, so these error with exit code 2 rather than
+`W` turns it on in a view opened without `-w`, polling at once and then at the
+bare `-w` interval, and off again in one that has it.
+
+Live mode needs the viewer, so `-w` errors with exit code 2 rather than
 half-working: stdout not a tty, `--plain`, `--line-range`, stdin (`-`, or no
 path with stdin piped in), more than one path. No path with nothing piped in
 watches the working directory.
@@ -183,6 +186,7 @@ vi aliases mirror `less`.
 | `g`, `Home` | jump to top |
 | `G`, `End` | jump to bottom |
 | `w` | toggle word wrap |
+| `W` | turn the live view on or off, see [Live mode](#live-mode) |
 | `r` | load the source again: re-read the file, re-run the command, or list the directory again |
 | `e` | open the file in the editor, at the line on the top row (files only) |
 | `Cmd+C` / `Ctrl+C` | copy the selection |
