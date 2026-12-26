@@ -50,6 +50,11 @@ Use `-` to name stdin explicitly.
     --version
 ```
 
+Short options combine, each with its value: `-wT`, `-pn`, `-w2sT`, `-T2w`. An
+option whose value may be left out takes the number (and unit) right behind it,
+and only the last one looks at the next token, so `-Tw 2s` is a two-second
+watch and `-wT 2` a two-level tree. An option given twice takes its last value.
+
 Language detection order: `-l` override, then path/filename globs (a glob
 several definitions share is settled by their content detectors), then a
 shebang sniff of the first line, then a content sniff, then Plain Text. The
