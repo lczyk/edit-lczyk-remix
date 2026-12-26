@@ -132,6 +132,14 @@ def eat_on_a_tty_pages_the_listing_rather_than_opening_the_viewer():
 
 
 @test
+def eat_plain_still_pages_when_told_to():
+    with tempfile.TemporaryDirectory() as tmp:
+        _eat_fixture(tmp)
+        with Edit(["--eat", "-p", "--paging=always", tmp], env={"EAT_PAGER": "rev"}) as ed:
+            expect(b"sr.niam" in ed.plain, f"expected the paged listing, got: {ed.plain!r}")
+
+
+@test
 def eat_without_arguments_on_a_tty_lists_the_working_directory():
     with tempfile.TemporaryDirectory() as tmp:
         _eat_fixture(tmp)
