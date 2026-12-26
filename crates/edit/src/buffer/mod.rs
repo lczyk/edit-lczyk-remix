@@ -422,6 +422,7 @@ pub struct TextBuffer {
     highlighter_cache: HighlighterCache,
     /// Per logical line, when the content came with its own colours.
     pinned_highlights: Option<Vec<Vec<PinnedSpan>>>,
+    marked_line: Option<CoordType>,
 
     width: CoordType,
     margin_width: CoordType,
@@ -516,6 +517,7 @@ impl TextBuffer {
             search: None,
             highlighter_cache: HighlighterCache::new(),
             pinned_highlights: None,
+            marked_line: None,
 
             width: 0,
             margin_width: 0,
@@ -1057,6 +1059,24 @@ impl TextBuffer {
     /// language is ignored while they are set. A load clears them.
     pub fn set_pinned_highlights(&mut self, spans: Option<Vec<Vec<PinnedSpan>>>) {
         self.pinned_highlights = spans;
+    }
+
+    /// Shade a logical line across the whole textarea, focused or not: the
+    /// selected row where the content is a list.
+    pub fn set_marked_line(&mut self, line: Option<CoordType>) {
+        self.marked_line = line;
+    }
+
+    /// The visual rows of the marked line.
+    pub fn marked_rows(&self) -> Option<Range<CoordType>> {
+        let y = self.marked_line.filter(|&y| y < self.logical_line_count())?;
+        let start = self.resolve_logical_pos(Point { x: 0, y }).y;
+        let end = if y + 1 < self.logical_line_count() {
+            self.resolve_logical_pos(Point { x: 0, y: y + 1 }).y
+        } else {
+            self.visual_line_count()
+        };
+        Some(start..end)
     }
 
     pub fn set_language(&mut self, language: &'static Language) {

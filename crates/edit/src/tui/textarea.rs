@@ -145,6 +145,9 @@ impl Tui {
                     column_guides: tb.is_column_guides_enabled(),
                 },
             );
+            if let Some(rows) = tb.marked_rows() {
+                paint::draw::marked_rows(&mut self.framebuffer, destination, visual_offset.y, rows);
+            }
             tc.scroll_offset_x_max = layout.visual_pos_x_max;
         }
 

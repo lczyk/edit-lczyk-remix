@@ -554,6 +554,33 @@ pub fn cursor_block(
     }
 }
 
+/// Shades `rows` (document-visual) across the textarea. Without colour
+/// there is no shade, so their right edge gets a `<` instead.
+pub fn marked_rows(
+    fb: &mut Framebuffer,
+    dest: Rect,
+    scroll_offset_y: CoordType,
+    rows: std::ops::Range<CoordType>,
+) {
+    let band = Rect {
+        left: dest.left,
+        top: dest.top + rows.start - scroll_offset_y,
+        right: dest.right,
+        bottom: dest.top + rows.end - scroll_offset_y,
+    }
+    .intersect(dest);
+    if band.is_empty() {
+        return;
+    }
+    if crate::glyphs::no_color() {
+        for y in band.top..band.bottom {
+            fb.replace_text(y, band.right - 1, band.right, "<");
+        }
+    } else {
+        fb.blend_bg(band, crate::oklab::StraightRgba::from_le(0x7f7f7f7f));
+    }
+}
+
 /// Trail-flash overlay for the alt+up/down line-move animation. Paints a
 /// per-row tinted band at the moved block's *new* position and fades the
 /// alpha down to zero over the animation duration. No sliding, no glyph

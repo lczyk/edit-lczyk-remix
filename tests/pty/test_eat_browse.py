@@ -1,0 +1,164 @@
+"""Opening files from a live listing in eat.
+
+The arrow keys move a shaded row, Enter opens it over the listing and Esc
+comes back to it. Without colour there is no shade, so the row carries a
+`<` on its right edge, which is what most of these look for.
+"""
+
+import os
+import re
+import tempfile
+
+from framework import BACKSPACE, DOWN, END, ENTER, ESC, HOME, UP, Edit, expect, pause, test
+
+PAGE_DOWN = b"\x1b[6~"
+
+
+def _tree(d, files):
+    for name in files:
+        path = os.path.join(d, name)
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        with open(path, "w") as f:
+            f.write("".join(f"{name} line {i}\n" for i in range(40)))
+
+
+def _browse(d, argv=("-w", "300ms"), rows=12, color="never"):
+    return Edit(["--eat", "--color", color, *argv], cols=60, rows=rows, cwd=d)
+
+
+def _frame(ed):
+    # `screen()` repaints more than once, and a live view adds headers of its
+    # own after that. The last piece with a body is what is on screen.
+    pieces = re.split(rb"(?=\S+ @ \d\d:\d\d:\d\d)", ed.screen())
+    return next((p for p in reversed(pieces) if len(p) > 300), b"")
+
+
+def _selected(ed):
+    # The mark is alone at the end of its row; names here have no `<`.
+    return [r.decode() for r in re.findall(rb"([\w.]+/?) *<", _frame(ed))]
+
+
+def _wait(ed, cond, what, tries=10):
+    for _ in range(tries):
+        if cond():
+            return
+        pause(0.1)
+        ed.drain()
+    expect(False, f"{what}: {_frame(ed)!r}")
+
+
+@test
+def the_arrows_move_one_selected_row():
+    with tempfile.TemporaryDirectory() as d:
+        _tree(d, ["a.txt", "b.txt", "c.txt"])
+        with _browse(d) as ed:
+            _wait(ed, lambda: _selected(ed) == ["a.txt"], "the first row is not selected")
+            for key, want in [(UP, "a.txt"), (DOWN, "b.txt"), (DOWN, "c.txt"), (DOWN, "c.txt"),
+                              (HOME, "a.txt"), (END, "c.txt")]:
+                ed.send(key)
+                expect(_selected(ed) == [want], f"{key!r}: {_selected(ed)}, want {want}")
+
+
+@test
+def the_selected_row_is_shaded_in_colour():
+    with tempfile.TemporaryDirectory() as d:
+        _tree(d, ["a.txt", "b.txt"])
+        with _browse(d, color="always") as ed:
+            _wait(ed, lambda: b"b.txt" in ed.plain, "no listing")
+            mark = ed.mark()
+            ed.send(DOWN)
+            moved = ed.buf[mark:]
+            expect(b"\x1b[48;" in moved, f"no background was painted: {moved!r}")
+            expect(_selected(ed) == [], "a colour listing has the colourless mark")
+
+
+@test
+def enter_opens_a_file_live_and_esc_returns_to_its_row():
+    with tempfile.TemporaryDirectory() as d:
+        _tree(d, ["a.txt", "b.txt", "sub/c.txt"])
+        with _browse(d, ["-w", "300ms", "-T"]) as ed:
+            _wait(ed, lambda: b"b.txt" in ed.plain, "no listing")
+            ed.send(DOWN)
+            expect(_selected(ed) == ["c.txt"], f"selected {_selected(ed)}")
+            ed.send(ENTER)
+            screen = _frame(ed)
+            expect(b"sub/c.txt line 0" in screen, f"the file did not open: {screen!r}")
+            expect(b"live 300ms" in screen, "the file is not live as the listing was")
+            with open(os.path.join(d, "sub/c.txt"), "w") as f:
+                f.write("changed\n")
+            _wait(ed, lambda: b"changed" in _frame(ed), "the open file is not watched")
+            for back in (ESC, BACKSPACE):
+                ed.send(back)
+                _wait(ed, lambda: _selected(ed) == ["c.txt"], f"{back!r} did not go back")
+                ed.send(ENTER)
+                _wait(ed, lambda: b"changed" in _frame(ed), "did not open again")
+            ed.send(ESC)
+            _wait(ed, lambda: _selected(ed) == ["c.txt"], "not back in the listing")
+            ed.send(BACKSPACE)
+            expect(_selected(ed) == ["c.txt"], "backspace left the first view")
+            ed.send(ESC)
+            expect(ed.wait_exit(3) == 0, "esc in the first view did not quit")
+
+
+@test
+def coming_back_keeps_the_scroll_and_a_file_opens_at_its_top():
+    with tempfile.TemporaryDirectory() as d:
+        _tree(d, ["f%02d.txt" % i for i in range(40)])
+        with _browse(d, rows=11) as ed:
+            _wait(ed, lambda: _selected(ed) == ["f00.txt"], "no listing")
+            for _ in range(2):
+                ed.send(PAGE_DOWN)
+            ed.send(UP)
+            before = re.findall(rb"f\d\d\.txt", _frame(ed))
+            expect(_selected(ed) == ["f17.txt"], f"selected {_selected(ed)}")
+            ed.send(ENTER)
+            expect(b"f17.txt line 0" in _frame(ed), "the file did not open at its top")
+            for _ in range(5):
+                ed.send(DOWN)
+            lines = re.findall(rb"line (\d+)", _frame(ed))
+            expect(lines[:1] == [b"5"], f"the arrows do not scroll the file: {lines}")
+            ed.send(ESC)
+            _wait(ed, lambda: _selected(ed) == ["f17.txt"], "the selection moved")
+            after = re.findall(rb"f\d\d\.txt", _frame(ed))
+            expect(after == before, f"the listing scrolled: {before} then {after}")
+
+
+@test
+def rows_coming_and_going_leave_the_selection_on_its_file():
+    with tempfile.TemporaryDirectory() as d:
+        _tree(d, ["b.txt", "c.txt", "d.txt"])
+        with _browse(d) as ed:
+            _wait(ed, lambda: _selected(ed) == ["b.txt"], "no listing")
+            ed.send(DOWN)
+            _tree(d, ["a.txt"])
+            _wait(ed, lambda: b"a.txt" in _frame(ed), "the new file is not listed")
+            expect(_selected(ed) == ["c.txt"], f"selected {_selected(ed)}")
+            os.remove(os.path.join(d, "c.txt"))
+            _wait(ed, lambda: _selected(ed) == ["d.txt"], "the next file is not selected")
+
+
+@test
+def a_row_that_cannot_be_opened_says_why():
+    with tempfile.TemporaryDirectory() as d:
+        os.mkfifo(os.path.join(d, "pipe"))
+        with _browse(d) as ed:
+            _wait(ed, lambda: _selected(ed) == ["pipe"], "no listing")
+            ed.send(ENTER)
+            _wait(ed, lambda: b"[pipe: not a regular file]" in ed.screen(), "no reason")
+            ed.send(DOWN)
+            _wait(ed, lambda: b"not a regular" not in ed.screen(), "it outlived the next key")
+
+
+@test
+def e_on_a_row_edits_that_file():
+    with tempfile.TemporaryDirectory() as d:
+        _tree(d, ["a.txt", "b.txt"])
+        with _browse(d) as ed:
+            _wait(ed, lambda: _selected(ed) == ["a.txt"], "no listing")
+            ed.send(DOWN)
+            mark = ed.mark()
+            ed.send(b"e", drain=False)
+            ed.answer_probe(mark)
+            screen = ed.screen()
+            expect(b"file  edit  view" in screen and b"b.txt line 0" in screen,
+                   f"b.txt is not in the editor: {screen!r}")

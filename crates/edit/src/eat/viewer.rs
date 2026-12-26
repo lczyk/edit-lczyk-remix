@@ -17,8 +17,15 @@ pub(crate) const H_SCROLL_STEP: CoordType = 8;
 /// into one shared handler is what would put the duplication back.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum ViewerKey {
-    /// `q` or Escape, plus the editor's exit chords Ctrl+Q and Ctrl+W.
+    /// `q`, plus the editor's exit chords Ctrl+Q and Ctrl+W.
     Quit,
+    /// Escape -- back to the view this one was opened from, and out of the
+    /// first one.
+    Escape,
+    /// Backspace -- the same, but it never leaves the viewer.
+    Back,
+    /// Enter -- open the selected row of a listing.
+    Open,
     /// Copy the selection. The textarea is mounted unfocused, so its own
     /// chord never fires and the view has to do this itself.
     Copy,
@@ -61,8 +68,14 @@ pub(crate) fn classify(k: InputKey) -> Option<ViewerKey> {
     let primary = k.modifiers_contains(primary_modifier());
     let ctrl = k.modifiers_contains(kbmod::CTRL);
 
-    if bare == vk::Q || bare == vk::ESCAPE || (bare == vk::W && ctrl) {
+    if bare == vk::Q || (bare == vk::W && ctrl) {
         Some(ViewerKey::Quit)
+    } else if bare == vk::ESCAPE {
+        Some(ViewerKey::Escape)
+    } else if bare == vk::BACK {
+        Some(ViewerKey::Back)
+    } else if bare == vk::RETURN {
+        Some(ViewerKey::Open)
     } else if bare == vk::C && primary {
         Some(ViewerKey::Copy)
     } else if bare == vk::A && primary {
@@ -137,9 +150,10 @@ mod tests {
     }
 
     #[test]
-    fn quit_on_q_or_escape() {
+    fn q_quits_and_escape_and_backspace_go_back() {
         assert_eq!(key(vk::Q), Some(ViewerKey::Quit));
-        assert_eq!(key(vk::ESCAPE), Some(ViewerKey::Quit));
+        assert_eq!(key(vk::ESCAPE), Some(ViewerKey::Escape));
+        assert_eq!(key(vk::BACK), Some(ViewerKey::Back));
     }
 
     #[test]

@@ -21,7 +21,7 @@ use std::ffi::OsString;
 use std::fs;
 use std::io;
 use std::ops::Range;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use lsh::runtime::Ansi16;
 use lsh_defs::detect::process_file_associations;
@@ -31,10 +31,13 @@ use crate::buffer::{PinnedSpan, indexed_color};
 use crate::framebuffer::Attributes;
 use crate::hash::hash_str;
 
-/// One listing row: the text and the spans that colour parts of it, in
-/// order and non-overlapping.
+/// One listing row: the text, the spans that colour parts of it, in order
+/// and non-overlapping, and the entry it stands for.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Row {
+    /// Where the entry is; for a collapsed chain, its last directory. The
+    /// text can't be read back into it: names are escaped there.
+    pub(crate) path: PathBuf,
     pub(crate) text: String,
     pub(crate) spans: Vec<Span>,
 }
@@ -92,8 +95,8 @@ impl Style {
 }
 
 impl Row {
-    fn plain(text: String) -> Row {
-        Row { text, spans: Vec::new() }
+    fn plain(path: PathBuf, text: String) -> Row {
+        Row { path, text, spans: Vec::new() }
     }
 
     fn push(&mut self, text: &str, style: Option<Style>) {
@@ -140,6 +143,7 @@ impl Row {
 }
 
 struct Entry {
+    path: PathBuf,
     name: String,
     is_dir: bool,
     /// `Some` for a symlink, holding where it points.
@@ -236,7 +240,7 @@ pub(crate) fn render(dir: &Path, opts: Opts) -> io::Result<Vec<Row>> {
     if opts.plain {
         return Ok(entries
             .iter()
-            .map(|e| Row::plain(e.branches(opts.ascii) + &e.shown_name()))
+            .map(|e| Row::plain(e.path.clone(), e.branches(opts.ascii) + &e.shown_name()))
             .collect());
     }
 
@@ -250,7 +254,7 @@ pub(crate) fn render(dir: &Path, opts: Opts) -> io::Result<Vec<Row>> {
         .iter()
         .enumerate()
         .map(|(i, e)| {
-            let mut row = Row::plain(String::new());
+            let mut row = Row::plain(e.path.clone(), String::new());
             if e.is_dir || e.link_target.is_some() {
                 row.push("   -", Some(DIM));
             } else {
@@ -296,7 +300,7 @@ fn walk(
             let rel = e.rel_path();
             !ignored.iter().any(|ign| covers(ign, &rel))
         };
-        let (sub, sub_parent) = (dir.join(&e.name).join(e.chain.join("/")), e.rel_path());
+        let (sub, sub_parent) = (e.path.clone(), e.rel_path());
         out.push(e);
         if enter {
             // An unreadable subdirectory ends its branch, not the listing.
@@ -331,11 +335,14 @@ fn read_entry(dirent: io::Result<fs::DirEntry>) -> io::Result<Entry> {
         .is_symlink()
         .then(|| fs::read_link(&path).map(|t| t.to_string_lossy().into_owned()))
         .transpose()?;
-    let chain = if meta.is_dir() { sole_subdir_chain(&path) } else { Vec::new() };
+    let is_dir = path.is_dir();
+    let mut path = path;
+    let chain = if meta.is_dir() { follow_sole_subdirs(&mut path) } else { Vec::new() };
     Ok(Entry {
+        path,
         name: dirent.file_name().to_string_lossy().into_owned(),
         // Follows symlinks, so a link to a directory groups with them.
-        is_dir: path.is_dir(),
+        is_dir,
         link_target,
         size: meta.len(),
         chain,
@@ -345,13 +352,12 @@ fn read_entry(dirent: io::Result<fs::DirEntry>) -> io::Result<Entry> {
     })
 }
 
-/// The names below `dir` for as long as each directory holds nothing but
-/// one real subdirectory. Links are never followed, so the walk can't
-/// loop; an unreadable level just ends it.
-fn sole_subdir_chain(dir: &Path) -> Vec<String> {
+/// Move `path` down for as long as each directory holds nothing but one
+/// real subdirectory, and return the names passed. Links are never
+/// followed, so the walk can't loop; an unreadable level just ends it.
+fn follow_sole_subdirs(path: &mut PathBuf) -> Vec<String> {
     let mut chain = Vec::new();
-    let mut path = dir.to_path_buf();
-    while let Some(name) = sole_subdir(&path) {
+    while let Some(name) = sole_subdir(path) {
         path.push(&name);
         chain.push(name.to_string_lossy().into_owned());
     }
@@ -599,7 +605,7 @@ mod tests {
         assert_eq!(Style::color(Ansi16::Red).sgr(), "\x1b[31m");
         assert_eq!(Style::color(Ansi16::BrightCyan).sgr(), "\x1b[96m");
         assert_eq!(Style::default().sgr(), "");
-        let mut row = Row::plain(String::new());
+        let mut row = Row::plain(PathBuf::new(), String::new());
         row.push("   -", Some(DIM));
         row.push(" ", None);
         row.push("src/", Some(DIR));
@@ -834,6 +840,10 @@ mod tests {
         fs::create_dir_all(dir.join("a/b/c/d/e")).unwrap();
         fs::write(dir.join("f.txt"), "").unwrap();
         assert_eq!(texts(&dir, true), ["a/b/c/d/e/", "foo/bar/baz/", "f.txt"]);
+        let rows = render(&dir, Opts { plain: true, depth: Some(9), ascii: true }).unwrap();
+        let paths: Vec<_> = rows.iter().map(|r| r.path.strip_prefix(&dir).unwrap()).collect();
+        let want = ["a/b/c/d/e", "foo/bar/baz", "foo/bar/baz/x.rs", "foo/bar/baz/y.rs", "f.txt"];
+        assert_eq!(paths, want.map(Path::new));
         assert_eq!(texts(&dir, false), ["   - a/b/c/d/e/", "   - foo/bar/baz/", "   0 f.txt"]);
         fs::remove_dir_all(&dir).unwrap();
     }

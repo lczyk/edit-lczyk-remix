@@ -10,13 +10,16 @@
 //! has: a load is started and polled, and lands when it lands. The model
 //! of both modes is in `doc/spec/eat-viewer.fizz`. `W` switches between them.
 //!
+//! In a listing the keys move a selected row instead, and Enter opens it
+//! as a view of its own on top ([`Stack`]); Esc goes back.
+//!
 //! Long lines wrap by default (`--wrap`); `w` toggles, and Left/Right
 //! (or `h`/`l`) scroll horizontally while wrap is off.
 
 use std::cell::Cell;
 use std::io;
 use std::ops::ControlFlow;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 
@@ -26,7 +29,7 @@ use crate::buffer::{RcTextBuffer, TextBuffer, TopRow};
 use crate::eat::detect::{resolve_language, resolve_language_with};
 use crate::eat::listing;
 use crate::eat::route::SourceSpec;
-use crate::eat::source::{Content, Load, Probe, Source};
+use crate::eat::source::{Content, Load, Probe, Snapshot, Source};
 use crate::eat::viewer::{self, ViewerKey};
 use crate::helpers::{CoordType, Point, Size};
 use crate::mount;
@@ -71,6 +74,7 @@ const LISTING_GRACE: Duration = Duration::from_millis(400);
 const STATIC_POLL: Duration = Duration::from_secs(2);
 
 /// What the command line had to say about how sources are shown.
+#[derive(Clone)]
 pub(crate) struct Options {
     /// `-l`, already known to name a language.
     pub(crate) language: Option<String>,
@@ -98,8 +102,14 @@ pub(crate) struct Options {
 struct View {
     source: Source,
     label: String,
-    /// What `e` hands to the editor; only a file has something to open.
+    /// What `e` hands to the editor when the source is a file.
     file: Option<PathBuf>,
+    /// What the rows stand for when the source is a directory.
+    rows: Option<Rows>,
+    /// Opened from another view, which `Esc` goes back to.
+    nested: bool,
+    /// Why the selected row could not be opened, until another key.
+    refused: Option<String>,
     buf: RcTextBuffer,
     /// `None` when nothing but the content can settle the language (a
     /// command's output with no `-l`); it is then sniffed off the first
@@ -114,15 +124,63 @@ struct View {
     first_pending: bool,
     next_poll: Instant,
     header: String,
-    /// The textarea's top visual row as last painted: what the reader sees
-    /// when they press a key.
-    top_row: CoordType,
+    /// The textarea's visual scroll offset: as last painted, plus the
+    /// vertical scroll asked for since.
+    offset: Point,
+    /// The height of the text on screen.
+    body_h: CoordType,
+    /// The selection was moved, and has to be on screen in the next frame.
+    revealing: bool,
+}
+
+/// A listing's entries, in row order, and which one is selected.
+#[derive(Default)]
+struct Rows {
+    paths: Vec<PathBuf>,
+    at: usize,
+}
+
+impl Rows {
+    fn selected(&self) -> Option<&PathBuf> {
+        self.paths.get(self.at)
+    }
+
+    /// Move the selection, stopping at either end.
+    fn step(&mut self, by: CoordType) {
+        self.at = self.at.saturating_add_signed(by).min(self.paths.len().saturating_sub(1));
+    }
+
+    /// The same directory listed again: the selection stays on its entry
+    /// wherever that is now. If it is gone, on whatever took its row.
+    fn replace(&mut self, paths: Vec<PathBuf>) {
+        let kept = self.selected().and_then(|was| paths.iter().position(|p| p == was));
+        self.paths = paths;
+        self.at = kept.unwrap_or(self.at);
+        self.step(0);
+    }
 }
 
 /// What a key asks of the loop around the view.
 enum Step {
     Stay,
     Leave(Outcome),
+    Open(PathBuf),
+    Back,
+}
+
+/// A row's path as something to open. Anything but a file or a directory
+/// is refused, since reading a pipe or a device may never end.
+fn spec_of(path: &Path) -> io::Result<SourceSpec> {
+    // Listing `.` gives `./name`.
+    let path = path.strip_prefix(".").unwrap_or(path).to_path_buf();
+    let meta = std::fs::metadata(&path)?;
+    if meta.is_dir() {
+        Ok(SourceSpec::Dir(path))
+    } else if meta.is_file() {
+        Ok(SourceSpec::File(path))
+    } else {
+        Err(io::Error::other("not a regular file"))
+    }
 }
 
 impl View {
@@ -154,6 +212,7 @@ impl View {
             SourceSpec::File(path) => Some(path.clone()),
             SourceSpec::Command(_) | SourceSpec::Dir(_) | SourceSpec::Stdin => None,
         };
+        let rows = matches!(spec, SourceSpec::Dir(_)).then(Rows::default);
         let buf = TextBuffer::new_rc(false).map_err(|e| format!("text buffer: {e:?}"))?;
         {
             let mut b = buf.borrow_mut();
@@ -171,6 +230,9 @@ impl View {
             source,
             label,
             file,
+            rows,
+            nested: false,
+            refused: None,
             buf,
             lang,
             numbers: opts.numbers,
@@ -181,7 +243,9 @@ impl View {
             first_pending: true,
             next_poll: Instant::now(),
             header: String::new(),
-            top_row: 0,
+            offset: Point::default(),
+            body_h: 0,
+            revealing: false,
         };
         view.source.start()?;
         if let Some(load) = view.source.wait_up_to(grace) {
@@ -195,13 +259,71 @@ impl View {
     /// A landed load into the buffer, and what it had to say into the
     /// marker. Only the first one is an error when it fails.
     fn land(&mut self, load: Result<Load, String>) -> Result<(), String> {
+        let paths = match &load {
+            Ok(Load::New(Snapshot { content: Content::Rows(rows), .. })) => {
+                Some(rows.iter().map(|row| row.path.clone()).collect())
+            }
+            _ => None,
+        };
+        let before = self.buf.borrow().marked_rows();
         let landed = load_into(&self.buf, load, &mut self.lang, self.numbers, self.wrap);
         self.marker = if std::mem::take(&mut self.first_pending) {
             landed?
         } else {
             landed.unwrap_or_else(Marker::Note)
         };
+        if let (Some(rows), Some(paths)) = (&mut self.rows, paths) {
+            rows.replace(paths);
+            self.mark_selected();
+            // In a listing the selected row is the reader's place, if it
+            // was on screen: rows coming and going above it scroll by.
+            let mut b = self.buf.borrow_mut();
+            if let (Some(before), Some(now)) = (before, b.marked_rows())
+                && (0..self.body_h).contains(&(before.start - self.offset.y))
+            {
+                self.offset.y += now.start - before.start;
+                b.request_scroll_delta_y(now.start - before.start);
+            }
+        }
         Ok(())
+    }
+
+    fn mark_selected(&mut self) {
+        let line = self.rows.as_ref().filter(|r| r.selected().is_some()).map(|r| r.at);
+        self.buf.borrow_mut().set_marked_line(line.map(|at| at as CoordType));
+    }
+
+    /// Move a listing's selection and scroll just far enough to show it.
+    /// False if there is none to move.
+    fn select(&mut self, by: CoordType) -> bool {
+        let Some(rows) = &mut self.rows else { return false };
+        rows.step(by);
+        self.mark_selected();
+        let mut b = self.buf.borrow_mut();
+        if let Some(marked) = b.marked_rows() {
+            // A row taller than the screen shows its top.
+            let lowest = marked.start;
+            let highest = (marked.end - self.body_h).min(lowest);
+            let top = self.offset.y.clamp(highest, lowest);
+            b.request_scroll_delta_y(top - self.offset.y);
+            self.offset.y = top;
+            self.revealing = true;
+        }
+        true
+    }
+
+    /// Put the view on screen in place of one scrolled to column `x`: the
+    /// textarea is the same one, and brings its offset along.
+    fn show(&mut self, x: CoordType) {
+        let mut b = self.buf.borrow_mut();
+        let (top, _) = b.resolve_visual_pos(Point { x: 0, y: self.offset.y });
+        b.request_top_row(TopRow::At(top));
+        b.request_scroll_delta_x(self.offset.x - x);
+    }
+
+    fn refuse(&mut self, why: String) {
+        self.refused = Some(why);
+        self.refresh_header();
     }
 
     /// Start a load and give it `grace` to land. A source that cannot be
@@ -214,14 +336,41 @@ impl View {
         load.map_or(Ok(()), |load| self.land(load))
     }
 
-    /// `body_h` is the height of the text on screen.
-    fn on_key(&mut self, key: ViewerKey, ctx: &mut Context, body_h: CoordType) -> Step {
+    fn on_key(&mut self, key: ViewerKey, ctx: &mut Context) -> Step {
+        if self.refused.take().is_some() {
+            self.refresh_header();
+        }
+        let page = (self.body_h - 1).max(1);
+        // In a listing the keys that scroll move the selection.
+        let selects = match key {
+            ViewerKey::ScrollLines(d) => self.select(d),
+            ViewerKey::ScrollPages(p) => self.select(p * page),
+            ViewerKey::ToTop => self.select(CoordType::MIN),
+            ViewerKey::ToBottom => self.select(CoordType::MAX),
+            _ => false,
+        };
+        if selects {
+            return Step::Stay;
+        }
+        let selected = self.rows.as_ref().and_then(Rows::selected);
         let mut b = self.buf.borrow_mut();
         match key {
             ViewerKey::Quit => return Step::Leave(Outcome::Quit),
+            ViewerKey::Escape if !self.nested => return Step::Leave(Outcome::Quit),
+            ViewerKey::Back if !self.nested => {}
+            ViewerKey::Escape | ViewerKey::Back => return Step::Back,
+            ViewerKey::Open => {
+                if let Some(path) = selected {
+                    return Step::Open(path.clone());
+                }
+            }
             ViewerKey::Edit => {
-                if let Some(path) = &self.file {
-                    let (top, _) = b.resolve_visual_pos(Point { x: 0, y: self.top_row });
+                if let Some(path) = selected {
+                    if let Ok(SourceSpec::File(path)) = spec_of(path) {
+                        return Step::Leave(Outcome::Edit { path, line: 0 });
+                    }
+                } else if let Some(path) = &self.file {
+                    let (top, _) = b.resolve_visual_pos(Point { x: 0, y: self.offset.y });
                     return Step::Leave(Outcome::Edit { path: path.clone(), line: top.y });
                 }
             }
@@ -231,7 +380,7 @@ impl View {
                 self.wrap = !self.wrap;
                 // The toggle asks to show the cursor, which here is not
                 // the reader's place: keep the top line on top instead.
-                let (top, _) = b.resolve_visual_pos(Point { x: 0, y: self.top_row });
+                let (top, _) = b.resolve_visual_pos(Point { x: 0, y: self.offset.y });
                 b.set_word_wrap(self.wrap);
                 b.request_top_row(TopRow::At(top));
                 ctx.needs_rerender();
@@ -253,7 +402,7 @@ impl View {
                 ctx.needs_rerender();
             }
             ViewerKey::ScrollLines(d) => b.request_scroll_delta_y(d),
-            ViewerKey::ScrollPages(p) => b.request_scroll_delta_y(p * (body_h - 1).max(1)),
+            ViewerKey::ScrollPages(p) => b.request_scroll_delta_y(p * page),
             ViewerKey::ScrollColumns(d) => b.request_scroll_delta_x(d),
             ViewerKey::ToTop => {
                 let n = b.visual_line_count();
@@ -331,26 +480,113 @@ impl View {
         if self.source.is_running() { Instant::now() + RUN_POLL } else { self.next_poll }
     }
 
+    /// The status is one letter whatever it says (`R` running, `E` the last
+    /// load failed, `M` modified on disk, `-` none): it flips with every
+    /// live load, and a change of width would shift the rest of the line. A
+    /// note's text leads so a long path cannot push it off a narrow screen;
+    /// it only changes when a load's outcome does.
     fn refresh_header(&mut self) {
-        self.header = snapshot_header(
-            &self.label,
-            &self.marker,
-            self.live.then_some(self.interval),
-            self.source.is_running(),
-            self.file.is_some(),
+        let lead = match (&self.refused, &self.marker) {
+            (Some(note), _) | (None, Marker::Note(note)) => format!("[{note}] "),
+            (None, Marker::None | Marker::Modified) => String::new(),
+        };
+        let status = match self.marker {
+            _ if self.source.is_running() => 'R',
+            Marker::Note(_) => 'E',
+            Marker::Modified => 'M',
+            Marker::None => '-',
+        };
+        let live = if self.live {
+            format!("live {}ms, ", self.interval.as_millis())
+        } else {
+            String::new()
+        };
+        let back = if self.nested { "esc back, " } else { "" };
+        let open = if self.rows.is_some() { "enter open, " } else { "" };
+        let edit = if self.rows.is_some() || self.file.is_some() { "e edit, " } else { "" };
+        self.header = format!(
+            "{lead}{} @ {}  ({live}{status}; q exit, {back}{open}{edit}r reload, w wrap, W watch, arrows/g/G/PgUp/PgDn scroll)",
+            self.label,
+            format_clock(),
         );
     }
 
-    fn draw(&mut self, ctx: &mut Context, body_h: CoordType) {
+    fn draw(&mut self, ctx: &mut Context) {
         ctx.label("snapshot-header", &self.header);
 
         // NB: no `inherit_focus()` -- unfocused textarea suppresses the
         // terminal cursor. mouse-wheel scroll still works (handled
         // pre-focus-check in textarea_handle_input).
         ctx.textarea("snapshot-body", self.buf.clone());
-        self.top_row = ctx.textarea_scroll_offset().y;
-        ctx.attr_intrinsic_size(Size { width: 0, height: body_h });
+        self.offset = ctx.textarea_scroll_offset();
+        ctx.attr_intrinsic_size(Size { width: 0, height: self.body_h });
+
+        if std::mem::take(&mut self.revealing)
+            && let Some(rows) = self.buf.borrow().marked_rows()
+        {
+            crate::sanity_check!(
+                a_moved_selection_is_on_screen,
+                (0..self.body_h).contains(&(rows.start - self.offset.y)),
+                "rows={rows:?} offset={} body_h={}",
+                self.offset.y,
+                self.body_h
+            );
+        }
     }
+}
+
+/// The views the reader has opened from one another; the last is on
+/// screen. The others hold still, neither polled nor drawn, until the
+/// reader is back.
+struct Stack {
+    under: Vec<View>,
+    top: View,
+}
+
+impl Stack {
+    /// Open a listing's row over it, wrapped and live as the listing is.
+    fn open(&mut self, path: &Path, opts: &Options) {
+        let opts = Options { live: self.top.live, wrap: self.top.wrap, ..opts.clone() };
+        let opened =
+            spec_of(path).map_err(|e| e.to_string()).and_then(|spec| View::open(spec, &opts));
+        match opened {
+            Ok(mut view) => {
+                view.nested = true;
+                view.refresh_header();
+                view.show(self.top.offset.x);
+                self.under.push(std::mem::replace(&mut self.top, view));
+            }
+            Err(e) => self.top.refuse(refusal(path, &e)),
+        }
+    }
+
+    /// Back to the view below. False if there is none.
+    fn back(&mut self) -> bool {
+        let Some(mut view) = self.under.pop() else { return false };
+        view.show(self.top.offset.x);
+        self.top = view;
+        true
+    }
+
+    /// [`View::tick`] for the view on screen. One whose first load fails
+    /// has nothing to show and closes; an error if it was the only one.
+    fn tick(&mut self) -> Result<bool, String> {
+        let e = match self.top.tick() {
+            Ok(touched) => return Ok(touched),
+            Err(e) => e,
+        };
+        let why = refusal(Path::new(&self.top.label), &e);
+        if !self.back() {
+            return Err(e);
+        }
+        self.top.refuse(why);
+        Ok(true)
+    }
+}
+
+fn refusal(path: &Path, why: &str) -> String {
+    let name = path.file_name().unwrap_or(path.as_os_str());
+    format!("{}: {why}", name.to_string_lossy())
 }
 
 /// Show `spec` in the alt screen, mounted via [`crate::mount::mount`],
@@ -359,7 +595,7 @@ impl View {
 pub(crate) fn run(spec: SourceSpec, opts: &Options) -> io::Result<Outcome> {
     let label = Source::new(spec.clone(), opts.listing).label();
     let fail = |e: String| io::Error::other(format!("{label}: {e}"));
-    let mut view = View::open(spec, opts).map_err(fail)?;
+    let view = View::open(spec, opts).map_err(fail)?;
 
     let _session = viewer::ViewerSession::begin(opts.use_color)?;
     let wake_at = Rc::new(Cell::new(Some(view.next_wake())));
@@ -368,9 +604,12 @@ pub(crate) fn run(spec: SourceSpec, opts: &Options) -> io::Result<Outcome> {
         on_probe: Some(reflow_on_ambiguous_width(view.buf.clone())),
         ..Default::default()
     };
+    let mut views = Stack { under: Vec::new(), top: view };
     let mut outcome = Ok(Outcome::Quit);
     mount::mount(mount_opts, |ctx| -> ControlFlow<()> {
-        let body_h = (ctx.size().height - 1).max(1);
+        views.top.body_h = (ctx.size().height - 1).max(1);
+
+        let mut switched = false;
 
         // Keys are the viewer's, translated to scroll requests here. None
         // reach the textarea: a click focuses it, and a key or text it got
@@ -379,19 +618,27 @@ pub(crate) fn run(spec: SourceSpec, opts: &Options) -> io::Result<Outcome> {
             && let Some(key) = viewer::classify(k)
         {
             ctx.set_input_consumed();
-            match view.on_key(key, ctx, body_h) {
+            let step = views.top.on_key(key, ctx);
+            switched = matches!(step, Step::Open(_) | Step::Back);
+            match step {
                 Step::Stay => {}
                 Step::Leave(how) => {
                     outcome = Ok(how);
                     return ControlFlow::Break(());
                 }
+                Step::Open(path) => views.open(&path, opts),
+                Step::Back => _ = views.back(),
             }
+            views.top.body_h = (ctx.size().height - 1).max(1);
         }
         if ctx.has_typed_input() {
             ctx.set_input_consumed();
         }
 
-        match view.tick() {
+        // Not in the frame that switches: a load landing in it would scroll
+        // from an offset the textarea has yet to take on.
+        let ticked = if switched { Ok(true) } else { views.tick() };
+        match ticked {
             Ok(false) => {}
             Ok(true) => ctx.needs_rerender(),
             Err(e) => {
@@ -399,9 +646,9 @@ pub(crate) fn run(spec: SourceSpec, opts: &Options) -> io::Result<Outcome> {
                 return ControlFlow::Break(());
             }
         }
-        wake_at.set(Some(view.next_wake()));
+        wake_at.set(Some(views.top.next_wake()));
 
-        view.draw(ctx, body_h);
+        views.top.draw(ctx);
         ControlFlow::Continue(())
     })?;
     outcome.map_err(fail)
@@ -471,39 +718,6 @@ fn settle_language(b: &mut TextBuffer) -> &'static Language {
     lang
 }
 
-/// The status is one letter whatever it says (`R` running, `E` the last
-/// load failed, `M` modified on disk, `-` none): it flips with every live
-/// load, and a change of width would shift the rest of the line. A note's
-/// text leads so a long path cannot push it off a narrow screen; it only
-/// changes when a load's outcome does.
-fn snapshot_header(
-    path_label: &str,
-    marker: &Marker,
-    live: Option<Duration>,
-    running: bool,
-    editable: bool,
-) -> String {
-    let lead = match marker {
-        Marker::Note(note) => format!("[{note}] "),
-        Marker::None | Marker::Modified => String::new(),
-    };
-    let status = match marker {
-        _ if running => 'R',
-        Marker::Note(_) => 'E',
-        Marker::Modified => 'M',
-        Marker::None => '-',
-    };
-    let live = match live {
-        Some(every) => format!("live {}ms, ", every.as_millis()),
-        None => String::new(),
-    };
-    let edit = if editable { "e edit, " } else { "" };
-    format!(
-        "{lead}{path_label} @ {}  ({live}{status}; q exit, {edit}r reload, w wrap, W watch, arrows/g/G/PgUp/PgDn scroll)",
-        format_clock(),
-    )
-}
-
 /// `MountOpts::on_probe` callback: reflow the buffer iff the probed
 /// ambiguous width differs from the one it was measured at.
 ///
@@ -534,7 +748,6 @@ mod tests {
     use std::io::Read;
 
     use super::*;
-    use crate::eat::source::{Content, Snapshot};
 
     struct Broken;
 
@@ -617,5 +830,81 @@ mod tests {
         assert!(view.tick().unwrap());
         assert_eq!(view.marker, Marker::None);
         std::fs::remove_file(&path).unwrap();
+    }
+
+    fn paths(names: &[&str]) -> Vec<PathBuf> {
+        names.iter().map(PathBuf::from).collect()
+    }
+
+    #[test]
+    fn a_selection_stays_on_its_entry_when_the_rows_change() {
+        let mut rows = Rows { paths: paths(&["a", "b", "c", "d"]), at: 2 };
+        rows.replace(paths(&["a", "aa", "b", "c", "d"]));
+        assert_eq!(rows.selected(), Some(&"c".into()));
+        rows.replace(paths(&["c", "d"]));
+        assert_eq!(rows.at, 0);
+        // gone, the row that took its place.
+        rows.replace(paths(&["d", "e"]));
+        assert_eq!(rows.at, 0);
+        rows.at = 1;
+        rows.replace(paths(&["d"]));
+        assert_eq!(rows.selected(), Some(&"d".into()));
+        rows.replace(Vec::new());
+        assert_eq!(rows.selected(), None);
+        rows.step(1);
+        rows.replace(paths(&["x", "y"]));
+        assert_eq!(rows.selected(), Some(&"x".into()));
+    }
+
+    #[test]
+    fn a_selection_stops_at_either_end() {
+        let mut rows = Rows { paths: paths(&["a", "b", "c"]), at: 0 };
+        for (by, at) in [(-1, 0), (1, 1), (CoordType::MAX, 2), (1, 2), (-5, 0), (CoordType::MIN, 0)]
+        {
+            rows.step(by);
+            assert_eq!(rows.at, at, "after {by}");
+        }
+    }
+
+    #[test]
+    fn views_open_over_one_another_and_a_refusal_leaves_the_listing_up() {
+        let dir = scratch_file("stack");
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("sub")).unwrap();
+        std::fs::write(dir.join("sub/f.txt"), "hello\n").unwrap();
+        let _socket = std::os::unix::net::UnixListener::bind(dir.join("sock")).unwrap();
+
+        let opts = opts();
+        let mut top = View::open(SourceSpec::Dir(dir.clone()), &opts).unwrap();
+        while top.first_pending {
+            top.tick().unwrap();
+        }
+        top.toggle_live();
+        let mut views = Stack { under: Vec::new(), top };
+        assert_eq!(views.top.buf.borrow().marked_rows(), Some(0..1));
+        assert!(!views.back(), "nothing under the first view");
+
+        // a row above the selected one takes the scroll along.
+        views.top.body_h = 5;
+        views.top.select(1);
+        std::fs::create_dir(dir.join("above")).unwrap();
+        views.top.reload(Duration::from_secs(5)).unwrap();
+        assert_eq!(views.top.rows.as_ref().unwrap().selected(), Some(&dir.join("sock")));
+        assert_eq!((views.top.buf.borrow().marked_rows(), views.top.offset.y), (Some(2..3), 1));
+
+        views.open(&dir.join("sub"), &opts);
+        views.open(&dir.join("sub/f.txt"), &opts);
+        assert_eq!((views.under.len(), text(&views.top).as_str()), (2, "hello\n"));
+        assert!(views.top.live && views.top.nested, "live as the listing it came from");
+        assert!(views.back() && views.back());
+        assert_eq!(views.top.label, dir.display().to_string());
+
+        // reading a socket or a pipe may never end, and "gone" has no end at all.
+        for name in ["sock", "gone"] {
+            views.open(&dir.join(name), &opts);
+            assert!(views.under.is_empty(), "{name} opened");
+            assert!(views.top.header.starts_with(&format!("[{name}: ")), "{}", views.top.header);
+        }
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 }
