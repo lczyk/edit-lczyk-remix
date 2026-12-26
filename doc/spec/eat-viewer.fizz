@@ -213,6 +213,9 @@ transition assertion TurningLiveOffIsQuiet(before, after):   # R12c
     return (after.buf == before.buf and after.marker == before.marker
             and after.in_flight == before.in_flight)
 
+transition assertion WFlipsLive(before, after):   # R12
+    return after.last != Act.PRESS_W or after.live != before.live
+
 transition assertion TurningLiveOnPolls(before, after):   # R12b
     if after.last != Act.PRESS_W or not after.live:
         return True

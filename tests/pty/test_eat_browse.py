@@ -83,6 +83,7 @@ def the_selected_row_is_shaded_in_colour():
             moved = ed.buf[mark:]
 
             def background(name):
+                expect(name in moved, f"{name!r} was not repainted: {moved!r}")
                 return re.findall(rb"\x1b\[(4[89]|4[0-7]|10[0-7])\b", moved.split(name)[0])[-1:]
 
             expect(background(b"b.txt") == [b"48"], f"the selected row has no shade: {moved!r}")
