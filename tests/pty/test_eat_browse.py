@@ -178,6 +178,17 @@ def coming_back_keeps_the_columns_scrolled_to():
 
 
 @test
+def control_characters_in_a_name_stay_out_of_the_header():
+    with tempfile.TemporaryDirectory() as d:
+        _tree(d, ["a\x1b]0;owned\x07b"])
+        with _browse(d) as ed:
+            _wait(ed, lambda: b"owned" in _frame(ed), "no listing")
+            ed.send(ENTER)
+            _wait(ed, lambda: b"a\\u{1b}]0;owned\\u{7}b @" in ed.screen(), "no escaped name")
+            expect(b"\x1b]0;owned" not in ed.buf, "the name reached the terminal raw")
+
+
+@test
 def rows_coming_and_going_leave_the_selection_on_its_file():
     with tempfile.TemporaryDirectory() as d:
         _tree(d, ["b.txt", "c.txt", "d.txt"])

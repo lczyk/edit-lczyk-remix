@@ -516,11 +516,13 @@ impl View {
         let back = if self.nested { "esc back, " } else { "" };
         let open = if self.rows.is_some() { "enter open, " } else { "" };
         let edit = if self.rows.is_some() || self.file.is_some() { "e edit, " } else { "" };
-        self.header = format!(
+        let header = format!(
             "{lead}{} @ {}  ({live}{status}; q exit, {back}{open}{edit}r reload, w wrap, W watch, arrows/g/G/PgUp/PgDn scroll)",
             self.label,
             format_clock(),
         );
+        // Names and a command's stderr can hold anything.
+        self.header = listing::escape_controls(&header).into_owned();
     }
 
     fn draw(&mut self, ctx: &mut Context) {

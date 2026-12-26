@@ -402,7 +402,7 @@ fn push_name(row: &mut Row, dir: &Path, e: &Entry) {
 }
 
 /// Control characters as rust escapes (`\u{1b}`, `\n`), like eza.
-fn escape_controls(s: &str) -> Cow<'_, str> {
+pub(crate) fn escape_controls(s: &str) -> Cow<'_, str> {
     if !s.chars().any(char::is_control) {
         return Cow::Borrowed(s);
     }
