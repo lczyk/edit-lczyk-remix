@@ -46,14 +46,17 @@ Use `-` to name stdin explicitly.
 -x, --exec              the positionals are a command; show its stdout
 -w, --watch [<DUR>]     live view: load the source again whenever it changes
 -T, --tree [<DEPTH>]    list a directory as a tree, DEPTH levels deep (all by default)
--L, --list-languages    print known languages (pretty | plain | json)
+-L, --list-languages [<FORMAT>]
+                        print known languages (pretty (default) | plain | json)
     --version
 ```
 
 Short options combine, each with its value: `-wT`, `-pn`, `-w2sT`, `-T2w`. An
 option whose value may be left out takes as much of what is right behind it as
 parses, and only the last one looks at the next token, so `-Tw 2s` is a two-second
-watch and `-wT 2` a two-level tree. An option given twice takes its last value.
+watch and `-wT 2` a two-level tree. After an `=` the value is the whole rest of
+the token, so `-w=2s` takes nothing behind it. An option given twice takes its
+last value.
 
 Language detection order: `-l` override, then path/filename globs (a glob
 several definitions share is settled by their content detectors), then a
