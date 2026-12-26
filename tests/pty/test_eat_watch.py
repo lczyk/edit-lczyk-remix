@@ -10,7 +10,7 @@ import os
 import subprocess
 import tempfile
 
-from framework import EDIT_BIN, Edit, expect, pause, test
+from framework import EDIT_BIN, HOME, Edit, expect, pause, test
 
 
 def _write(path, lines):
@@ -165,7 +165,7 @@ def keys_between_polls_do_not_put_them_off():
                 _write(path, ["v%02d" % version])
                 os.utime(path, (version, version))
                 if time.monotonic() >= next_key:
-                    ed.send(b"x", settle=0, drain=False)
+                    ed.send(HOME, settle=0, drain=False)
                     next_key += 0.55
                 ed.drain(0.05)
                 pause(0.05)

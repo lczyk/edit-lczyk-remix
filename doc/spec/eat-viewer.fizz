@@ -139,6 +139,12 @@ atomic action SourceVanish:
     disk = None
     last = Act.SOURCE_VANISH
 
+# back with whatever it holds, the version on screen included.
+atomic action SourceReturn:
+    require disk == None
+    disk = oneof range(1, MAX_VERSION + 1)
+    last = Act.SOURCE_CHANGE
+
 # --- user ---------------------------------------------------------------
 
 atomic action PressR:             # R2
@@ -175,8 +181,8 @@ atomic func poll():
             marker = Marker.ERROR  # R7, even without a change
         elif disk != buf:
             load()                 # R3
-        elif marker == Marker.MODIFIED:
-            marker = Marker.NONE   # R12b; the buffer is untouched (R3b)
+        else:
+            marker = Marker.NONE   # R7b, R12b; the buffer is untouched (R3b)
     else:
         # gone counts, as only a load can fail. a failed one keeps its note
         if disk != buf and marker != Marker.ERROR:
@@ -189,7 +195,8 @@ atomic fair action Finish:
     in_flight = False
     last = Act.FINISH
     if disk == buf:
-        return                     # R3b: same output, buffer untouched
+        marker = Marker.NONE       # R3b: same output, buffer untouched
+        return
     load()
 
 atomic func load():
@@ -265,6 +272,13 @@ transition assertion FinishOnUnavailableSaysSo(before, after):   # R7 for a comm
 
 exists assertion AStaticViewShowsModified:
     return marker == Marker.MODIFIED
+
+transition assertion LiveRecoveryClearsTheError(before, after):   # R7
+    if not before.live or before.disk == None or after.live != before.live:
+        return True
+    if after.last != Act.FINISH and (after.cmd or after.last != Act.TICK):
+        return True
+    return after.marker == Marker.NONE
 
 exists assertion ATickFindsARunInFlight:
     return cmd and live and in_flight and last == Act.TICK
