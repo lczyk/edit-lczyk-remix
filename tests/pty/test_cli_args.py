@@ -236,3 +236,31 @@ def eat_numbers_input_without_a_path():
         [EDIT_BIN, "--eat", "-nx", "--", "echo", "hi"], capture_output=True, timeout=5
     )
     expect(ran.stdout == b"1 | hi\n", f"a command: {ran.stdout!r}")
+
+
+@test
+def help_version_and_languages_survive_a_reader_that_is_gone():
+    asks = [["--help"], ["--version"], ["-L", "plain"]]
+    for argv in asks + [["--eat", *ask] for ask in asks]:
+        gone, out = os.pipe()
+        os.close(gone)
+        try:
+            proc = subprocess.run([EDIT_BIN, *argv], stdout=out, stderr=subprocess.PIPE, timeout=5)
+        finally:
+            os.close(out)
+        expect(proc.returncode == 0, f"{argv}: {proc.returncode} {proc.stderr!r}")
+
+
+@test
+def a_pager_that_does_not_start_leaves_no_colour_behind():
+    with tempfile.TemporaryDirectory() as tmp:
+        with open(os.path.join(tmp, "main.rs"), "w") as f:
+            f.write("fn main() {}\n")
+        proc = subprocess.run(
+            [EDIT_BIN, "--eat", "--paging=always", "main.rs"],
+            capture_output=True,
+            cwd=tmp,
+            env={**os.environ, "NO_COLOR": "1", "EAT_PAGER": "/no/such/pager"},
+            timeout=5,
+        )
+    expect(proc.stdout == b"fn main() {}\n", f"got: {proc.stdout!r}")

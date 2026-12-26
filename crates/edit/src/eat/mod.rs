@@ -31,6 +31,7 @@ pub mod stream;
 pub mod viewer;
 pub mod views;
 
+use std::io::{self, Write as _};
 use std::path::PathBuf;
 use std::process::ExitCode;
 use std::time::Duration;
@@ -93,7 +94,7 @@ pub fn main(via_eat_flag: bool) -> Next {
     }
 
     if cli.version {
-        println!("{} {}", prog_name(), version::version!());
+        let _ = writeln!(io::stdout(), "{} {}", prog_name(), version::version!());
         return Next::Exit(ExitCode::SUCCESS);
     }
 

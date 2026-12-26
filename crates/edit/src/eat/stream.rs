@@ -239,27 +239,24 @@ pub(crate) fn run(sources: &[SourceSpec], cli: &Cli, line_range: Option<LineRang
         PagingMode::Never => false,
         PagingMode::Auto => stdout_is_tty && !plain,
     };
-    let pager_path = if want_page { resolve_pager() } else { None };
+    // One that does not start is the same as none.
+    let pager = want_page
+        .then(resolve_pager)
+        .flatten()
+        .and_then(|path| open_pager_sink(&path, cli.wrap.resolve()).ok());
     let use_color = match cli.color {
         ColorMode::Never => false,
         // through the pager pipe, stdout-is-tty would read false; treat paging
         // as a tty for colour purposes. otherwise consult env + tty.
-        _ => pager_path.is_some() || resolve_use_color(cli.color, stdout_is_tty),
+        _ => pager.is_some() || resolve_use_color(cli.color, stdout_is_tty),
     };
 
     // Tree branches follow the gutter: box drawing with colour, ascii without.
     let listing = listing::Opts { plain, depth: cli.tree.map(|t| t.0), ascii: !use_color };
 
-    let mut pager_child: Option<std::process::Child> = None;
-    let mut sink: Box<dyn Write> = match pager_path.as_deref() {
-        Some(path) => match open_pager_sink(path, cli.wrap.resolve()) {
-            Ok((w, c)) => {
-                pager_child = Some(c);
-                w
-            }
-            Err(_) => Box::new(io::stdout()),
-        },
-        None => Box::new(io::stdout()),
+    let (mut sink, pager_child): (Box<dyn Write>, _) = match pager {
+        Some((stdin, child)) => (stdin, Some(child)),
+        None => (Box::new(io::stdout()), None),
     };
 
     // tracks whether the pager (or downstream consumer) has hung up; once it

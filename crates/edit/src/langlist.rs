@@ -55,12 +55,10 @@ fn term_width() -> usize {
 /// preserved verbatim from the original behaviour for scripting.
 fn list_languages_plain() -> ExitCode {
     let rows = collect_language_rows();
+    let mut w = io::stdout().lock();
     for (lang, exts) in &rows {
-        print!("{}", lang.name);
-        if !exts.is_empty() {
-            print!(": {}", exts.join(", "));
-        }
-        println!();
+        let sep = if exts.is_empty() { "" } else { ": " };
+        let _ = writeln!(w, "{}{sep}{}", lang.name, exts.join(", "));
     }
     ExitCode::from(0)
 }

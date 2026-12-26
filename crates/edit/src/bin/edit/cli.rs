@@ -8,6 +8,7 @@
 use std::collections::HashSet;
 use std::env;
 use std::ffi::OsStr;
+use std::io::{self, Write as _};
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
@@ -57,7 +58,7 @@ fn usage_error(msg: impl std::fmt::Display) -> Parsed {
 pub(crate) fn parse_args() -> Parsed {
     // --help anywhere before `--` wins over everything else on the line.
     if env::args_os().skip(1).take_while(|a| a != "--").any(|a| a == "-h" || a == "--help") {
-        print!("{}", help_text());
+        let _ = write!(io::stdout(), "{}", help_text());
         return Parsed::Exit(ExitCode::SUCCESS);
     }
 
@@ -370,7 +371,7 @@ fn help_text() -> String {
 }
 
 fn print_version() {
-    println!("edit {}", version::version!());
+    let _ = writeln!(io::stdout(), "edit {}", version::version!());
 }
 
 #[cfg(test)]

@@ -5,6 +5,8 @@
 //! take a value that may be left out, and short options combine (`-wT`,
 //! `-nw2sT`), optional values included.
 
+use std::io::{self, Write as _};
+
 use crate::langlist::ListFormat;
 
 #[derive(PartialEq, Debug)]
@@ -329,7 +331,8 @@ pub(crate) fn parse_cli(via_eat_flag: bool) -> Cli {
     match parse_argv(&args, PollInterval::from_env()) {
         Ok(Parsed::Run(cli)) => cli,
         Ok(Parsed::Help) => {
-            print!("Usage: {invoked} [OPTIONS] [--] [FILES...]\n\n{HELP}");
+            // Not print!, which panics when the reader is gone.
+            let _ = write!(io::stdout(), "Usage: {invoked} [OPTIONS] [--] [FILES...]\n\n{HELP}");
             std::process::exit(0);
         }
         Err(e) => {
