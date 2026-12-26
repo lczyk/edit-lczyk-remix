@@ -226,3 +226,13 @@ def an_association_overrides_a_known_extension_from_the_start():
         with Edit(["main.rs"], cols=80, rows=10, cwd=tmp, env=env) as ed:
             screen = ed.screen()
             expect(b"[Python]" in screen, f"the association was not applied: {screen[-160:]!r}")
+
+
+@test
+def eat_numbers_input_without_a_path():
+    piped = subprocess.run([EDIT_BIN, "--eat", "-n"], input=b"x\ny\n", capture_output=True, timeout=5)
+    expect(piped.stdout == b"1 | x\n2 | y\n", f"stdin: {piped.stdout!r}")
+    ran = subprocess.run(
+        [EDIT_BIN, "--eat", "-nx", "--", "echo", "hi"], capture_output=True, timeout=5
+    )
+    expect(ran.stdout == b"1 | hi\n", f"a command: {ran.stdout!r}")

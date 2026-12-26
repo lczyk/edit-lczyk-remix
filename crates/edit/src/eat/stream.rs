@@ -343,9 +343,9 @@ pub(crate) fn run(sources: &[SourceSpec], cli: &Cli, line_range: Option<LineRang
             continue;
         }
 
-        // build the gutter once per file when -n is on and we have a path to
-        // resolve a baseline against. for stdin or with -n off, no gutter.
-        let gutter = if show_numbers && let Some(p) = path_for_detection {
+        let gutter = if !show_numbers {
+            None
+        } else if let Some(p) = path_for_detection {
             // re-join the lines into a contiguous byte buffer for diffing.
             // BufRead::lines() already stripped \n, so we need to put them back.
             let mut bytes = Vec::with_capacity(all.iter().map(|l| l.len() + 1).sum());
@@ -355,7 +355,7 @@ pub(crate) fn run(sources: &[SourceSpec], cli: &Cli, line_range: Option<LineRang
             }
             Some(gutter_view::Gutter::compute(p, &bytes, 1))
         } else {
-            None
+            Some(gutter_view::Gutter::unmarked(all.len()))
         };
 
         let mut runtime = Runtime::new(&ASSEMBLY, &STRINGS, &CHARSETS, lang.entrypoint);

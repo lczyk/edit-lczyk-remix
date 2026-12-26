@@ -55,7 +55,8 @@ Arguments:
 Options:
   -l, --language LANG  override syntax detection (stdin and commands have
                        only their content to go by)
-  -p, --plain          no highlighting, decorations, or paging -- act like cat
+  -p, --plain          no highlighting or decorations, and no paging unless
+                       --paging=always -- act like cat
   -n, --number         show line numbers
       --line-range R   N | N: | :M | N:M
       --color WHEN     auto, always, never
@@ -209,11 +210,12 @@ impl PollInterval {
     pub const DEFAULT: std::time::Duration = std::time::Duration::from_secs(1);
 
     /// The interval when none was given: `EAT_WATCH_INTERVAL_MS` if it is
-    /// set to a positive number, [`PollInterval::DEFAULT`] otherwise.
+    /// set to a positive whole number, [`PollInterval::DEFAULT`] otherwise.
     pub fn from_env() -> Self {
         let ms = std::env::var("EAT_WATCH_INTERVAL_MS").ok();
         ms.and_then(|ms| ms.parse::<u64>().ok())
-            .and_then(|ms| Self::parse(&format!("{ms}ms")).ok())
+            .filter(|&ms| ms > 0)
+            .map(|ms| PollInterval(std::time::Duration::from_millis(ms).max(Self::MIN)))
             .unwrap_or(PollInterval(Self::DEFAULT))
     }
 
@@ -283,18 +285,13 @@ pub(crate) fn parse_line_range(s: &str) -> Result<LineRange, String> {
         None => (s, ""),
     };
 
-    let start = if start_str.is_empty() {
-        None
-    } else {
-        Some(start_str.parse::<usize>().map_err(|e| format!("invalid line number: {e}"))?)
+    let line = |s: &str| match s.parse::<usize>() {
+        _ if s.is_empty() => Ok(None),
+        Ok(0) => Err("invalid line number: lines count from 1".to_string()),
+        Ok(n) => Ok(Some(n)),
+        Err(e) => Err(format!("invalid line number: {e}")),
     };
-    let end = if end_str.is_empty() {
-        None
-    } else {
-        Some(end_str.parse::<usize>().map_err(|e| format!("invalid line number: {e}"))?)
-    };
-
-    Ok(LineRange { start, end })
+    Ok(LineRange { start: line(start_str)?, end: line(end_str)? })
 }
 
 /// File stem of argv[0], used as the program name prefix in messages.
@@ -798,7 +795,9 @@ mod tests {
             let r = parse_line_range(text).unwrap();
             assert_eq!((r.start, r.end), (start, end), "{text:?}");
         }
-        assert!(parse_line_range("").is_err());
+        for text in ["", "0", "0:2", ":0", "x"] {
+            assert!(parse_line_range(text).is_err(), "{text:?}");
+        }
     }
 
     // --- color mode parsing ---

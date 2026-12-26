@@ -44,6 +44,11 @@ impl Gutter {
         Self { width, marks }
     }
 
+    /// Numbers only, for content with no path to find a baseline by.
+    pub fn unmarked(lines: usize) -> Self {
+        Self { width: digit_width(lines), marks: Vec::new() }
+    }
+
     /// Get the mark for a 1-indexed line number; `None` for out-of-range.
     pub fn mark(&self, line_no: usize) -> GutterMark {
         if line_no == 0 {
