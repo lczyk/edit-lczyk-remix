@@ -200,7 +200,8 @@ def a_live_view_looks_the_same_however_it_was_turned_on():
         _write(os.path.join(d, "doc.txt"), _numbered(20, "v1"))
 
         def screen(argv, keys):
-            with Edit(["--eat", "--color", "always", *argv, "doc.txt"], cols=100, rows=8, cwd=d) as ed:
+            with Edit(["--eat", "--color", "always", *argv, "doc.txt"], cols=100, rows=8, cwd=d,
+                      env={"EAT_WATCH_INTERVAL_MS": "1000"}) as ed:
                 ed.send(keys)
                 shown = re.sub(rb"\d\d:\d\d:\d\d", b"clock", ed.screen())
                 ed.send(b"q")

@@ -104,6 +104,7 @@ def an_open_directory_is_still_open_after_a_reload_and_on_the_way_back():
         with _browse(d) as ed:
             _wait(ed, lambda: _selected(ed) == ["sub/"], "no listing")
             ed.send(RIGHT)
+            _wait(ed, lambda: b"a.txt" in _frame(ed), "the directory did not open")
             ed.send(DOWN)
             _wait(ed, lambda: _selected(ed) == ["a.txt"], "not opened")
             _tree(d, ["sub/b.txt"])
