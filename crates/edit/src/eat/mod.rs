@@ -116,7 +116,7 @@ pub fn main(via_eat_flag: bool) -> Next {
     let cli: Cli = parse_cli(via_eat_flag);
 
     if let Some(fmt) = cli.list_languages {
-        return Next::Exit(crate::langlist::list_languages(fmt.0));
+        return Next::Exit(crate::langlist::list_languages(fmt));
     }
 
     if cli.version {

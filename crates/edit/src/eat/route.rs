@@ -136,12 +136,15 @@ fn viewer_blocker(cli: &Cli, env: &Env) -> &'static str {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::eat::cli::{Parsed, PollInterval, parse_argv};
 
     fn cli(flags: &[&str], files: &[&str]) -> Cli {
-        use argh::FromArgs as _;
-        let mut cli = Cli::from_args(&["eat"], flags).unwrap();
-        cli.files = files.iter().map(|s| s.to_string()).collect();
-        cli
+        let own = |parts: &[&str]| parts.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+        let default = PollInterval(PollInterval::DEFAULT);
+        match parse_argv(&own(flags), false, default) {
+            Ok(Parsed::Run(cli)) => Cli { files: own(files), ..cli },
+            other => panic!("{flags:?}: {other:?}"),
+        }
     }
 
     fn env(stdout_is_tty: bool, stdin_is_tty: bool) -> Env {

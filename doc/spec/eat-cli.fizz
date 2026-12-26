@@ -1,4 +1,4 @@
-# eat cli: the two-stage parse (argv rewrite, then argh) and the dispatch.
+# eat cli: the argument parse and the dispatch.
 #
 # Run it with `make spec-check`, or by hand from this directory:
 #
@@ -11,14 +11,14 @@
 # routing.
 #
 # Tokens arrive one at a time from a small alphabet, each run through the
-# rewrite rules and the argh rules as it lands. `End` closes the argv and
-# runs the dispatch of eat::main. The properties are the promises of the
+# parse rules as it lands. `End` closes the argv and runs the dispatch of
+# eat::main. The properties are the promises of the
 # combination matrix, not expected outputs.
 #
 # vocabulary
-# - "options mode" is argh before `--`; after it every token is a positional.
-# - "the stand-in" is what the rewrite does to a bare `-`, so argh does not
-#   read it as an option.
+# - "options mode" is the parse before `--`; after it every token is a
+#   positional.
+# - a "cluster" is several short options behind one dash, `-nw`.
 #
 # requirements (ears)
 # C1:  WHILE in options mode, WHEN `-x` arrives, THE SYSTEM SHALL set exec mode.
@@ -32,6 +32,9 @@
 #      to the positionals.
 # C6:  IF an unknown flag arrives in options mode, THEN THE SYSTEM SHALL
 #      reject the argv.
+# C7:  WHILE in options mode, WHEN a cluster arrives, THE SYSTEM SHALL treat
+#      its letters as so many options in that order, of which only the last
+#      may take the next token as its value.
 # D1:  WHILE exec mode is set, THE SYSTEM SHALL treat the positionals as the
 #      command, and reject an empty one.
 # D2:  WHILE watch is set, THE SYSTEM SHALL take the viewer or reject the
@@ -43,7 +46,9 @@
 # D5:  WHILE exec mode is not set, WHEN there are no positionals on a tty,
 #      THE SYSTEM SHALL list the working directory, as if given `DIR`.
 
-ALPHABET = ['-w', '2s', '-x', '-n', '--', '-', 'FILE', 'DIR', '-q']
+ALPHABET = ['-w', '2s', '-x', '-n', '-nw', '-wn', '--', '-', 'FILE', 'DIR', '-q']
+# the letters of each token that is options at all.
+LETTERS = {'-w': 'w', '-x': 'x', '-n': 'n', '-nw': 'nw', '-wn': 'wn'}
 MAX_TOKENS = 4
 DEFAULT_MS = 1000
 
@@ -71,28 +76,32 @@ atomic action Feed:
     consume(t)
 
 atomic func consume(t):
-    # stage 1, the rewrite: the token after -w is its value iff it is a
-    # duration; otherwise the default is inserted and t is parsed as itself.
+    # the token after -w is its value iff it is a duration; otherwise -w
+    # gets the default and t is parsed as itself.
     if want_dur:
         want_dur = False
         if t == '2s':
             watch = 2000
             return
         watch = DEFAULT_MS
-    # stage 2, argh.
     if mode == Mode.POS:
         files.append(t)                        # C4
         return
     if t == '--':
         mode = Mode.POS                        # C3
     elif t == '-':
-        files.append('-')                      # C5, via the stand-in
-    elif t == '-w':
-        want_dur = True                        # C2
-    elif t == '-x':
-        cmd_mode = True                            # C1
-    elif t == '-n':
-        number = True
+        files.append('-')                      # C5
+    elif t in LETTERS:                         # C7
+        for c in LETTERS[t].elems():
+            if want_dur:                       # C2: not last, so no value
+                want_dur = False
+                watch = DEFAULT_MS
+            if c == 'w':
+                want_dur = True                # C2
+            elif c == 'x':
+                cmd_mode = True                # C1
+            else:
+                number = True
     elif t.startswith('-'):
         done = True                            # C6
         outcome = Outcome.REJECTED
@@ -161,9 +170,11 @@ transition assertion WatchTakesADurationOrTheDefault(before, after):   # C2
 always assertion DashIsAlwaysAPositional:   # C5
     return len([t for t in argv if t == '-']) == len([f for f in files if f == '-'])
 
-always assertion FlagsOnlyFromOptionsMode:   # C1, C2
+always assertion FlagsOnlyFromOptionsMode:   # C1, C2, C7
     opts = argv[0:argv.index('--')] if '--' in argv else argv
-    return cmd_mode == ('-x' in opts) and (watch != None or want_dur) == ('-w' in opts)
+    given = [c for t in opts for c in LETTERS.get(t, '').elems()]
+    return (cmd_mode == ('x' in given) and number == ('n' in given)
+            and (watch != None or want_dur) == ('w' in given))
 
 always assertion WatchNeverStreams:   # D2
     return not done or watch == None or outcome != Outcome.STREAM
@@ -199,5 +210,9 @@ exists assertion ReachesUsage:
     return outcome == Outcome.USAGE
 exists assertion ReachesRejected:
     return outcome == Outcome.REJECTED
+exists assertion ReachesAClusterWithAValue:
+    return argv == ['-nw', '2s'] and watch == 2000 and files == []
+exists assertion ReachesAClusterThatLeavesTheValueAlone:
+    return argv == ['-wn', '2s'] and watch == DEFAULT_MS and files == ['2s']
 exists assertion ReachesWatchedCommandOnATty:
     return outcome == Outcome.VIEWER_CMD and watch == 2000

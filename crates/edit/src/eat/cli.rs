@@ -1,91 +1,86 @@
-//! Argument parsing for the eat persona.
+//! Argument parsing for the eat persona: one table of options and one
+//! loop over the argv, [`parse_argv`].
 //!
-//! argh does the work, with hand-rolled adjustments in [`rewrite_argv`]:
-//! bare `-L` and bare `-w` are rewritten to carry their default values,
-//! since argh has no notion of an option whose value is optional, and
-//! `-w3s` / `-w=3s` / `--watch=3s` are split into two tokens, the only
-//! form argh takes.
-
-use argh::FromArgs;
+//! Hand-rolled for two things a stock parser won't do. `-w`, `-T` and `-L`
+//! take a value that may be left out, and short options combine (`-wT`,
+//! `-nw2sT`), optional values included.
 
 use crate::langlist::ListFormat;
 
-/// argh glue for the shared [`ListFormat`]. The wrapper exists so
-/// `langlist` stays free of the cli framework -- argh is eat's
-/// dependency, not the library's.
-#[derive(Debug, PartialEq, Eq)]
-pub(crate) struct ListFormatArg(pub(crate) ListFormat);
+#[derive(PartialEq, Debug)]
+pub(crate) struct Cli {
+    pub(crate) language: Option<String>,
+    pub(crate) plain: bool,
+    pub(crate) number: bool,
+    pub(crate) line_range: Option<String>,
+    pub(crate) color: ColorMode,
+    pub(crate) paging: PagingMode,
+    pub(crate) wrap: WrapMode,
+    pub(crate) watch: Option<PollInterval>,
+    pub(crate) tree: Option<TreeDepth>,
+    pub(crate) exec: bool,
+    pub(crate) list_languages: Option<ListFormat>,
+    pub(crate) version: bool,
+    /// The paths, or with `exec` the command and its arguments.
+    pub(crate) files: Vec<String>,
+}
 
-impl argh::FromArgValue for ListFormatArg {
-    fn from_arg_value(value: &str) -> Result<Self, String> {
-        ListFormat::parse(value).map(ListFormatArg)
+impl Default for Cli {
+    fn default() -> Self {
+        Cli {
+            language: None,
+            plain: false,
+            number: false,
+            line_range: None,
+            color: ColorMode::Auto,
+            paging: PagingMode::Auto,
+            wrap: WrapMode::Auto,
+            watch: None,
+            tree: None,
+            exec: false,
+            list_languages: None,
+            version: false,
+            files: Vec::new(),
+        }
     }
 }
 
-/// eat -- a bat-like syntax-highlighting cat.
-#[derive(FromArgs, PartialEq, Debug)]
-#[argh(name = "eat")]
-pub(crate) struct Cli {
-    /// override syntax detection (required for stdin if no shebang)
-    #[argh(option, short = 'l')]
-    pub(crate) language: Option<String>,
+const HELP: &str = "\
+eat -- a bat-like syntax-highlighting cat.
 
-    /// disable highlighting, decorations, and paging -- act like cat
-    #[argh(switch, short = 'p')]
-    pub(crate) plain: bool,
+Arguments:
+  [FILES...]           files to read (- for stdin); a directory is listed. with
+                       -x, the command and its arguments
 
-    /// show line numbers
-    #[argh(switch, short = 'n')]
-    pub(crate) number: bool,
+Options:
+  -l, --language LANG  override syntax detection (required for stdin if no
+                       shebang)
+  -p, --plain          no highlighting, decorations, or paging -- act like cat
+  -n, --number         show line numbers
+      --line-range R   N | N: | :M | N:M
+      --color WHEN     auto, always, never
+      --paging WHEN    auto, always, never
+      --wrap WHEN      auto, always, never (never chops long lines instead)
+  -w, --watch [DUR]    live view: load the source again whenever it changes,
+                       polled every DUR (500ms, 2s, 1m; a bare number is
+                       seconds). without DUR it is 1s, or EAT_WATCH_INTERVAL_MS.
+                       a command or a directory polls no faster than 250ms.
+                       needs a tty and one file, one directory or a command;
+                       with no path and nothing piped in it watches the working
+                       directory
+  -T, --tree [DEPTH]   list a directory as a tree, DEPTH levels deep, or all of
+                       them. .git and git-ignored directories are not entered
+  -x, --exec           run a command and show its stdout instead of reading
+                       files. put -- before the command:
+                       eat -x -- git diff main..HEAD
+  -L, --list-languages [FORMAT]
+                       print known languages and exit: pretty (default), plain,
+                       json
+      --version        print version and exit
+  -h, --help           print this help and exit
 
-    /// line range: N | N: | :M | N:M
-    #[argh(option)]
-    pub(crate) line_range: Option<String>,
-
-    /// when to use colors: auto, always, never
-    #[argh(option, default = "ColorMode::Auto")]
-    pub(crate) color: ColorMode,
-
-    /// when to use a pager: auto, always, never
-    #[argh(option, default = "PagingMode::Auto")]
-    pub(crate) paging: PagingMode,
-
-    /// when to wrap long lines: auto, always, never (never chops instead)
-    #[argh(option, default = "WrapMode::Auto")]
-    pub(crate) wrap: WrapMode,
-
-    /// live view: load the source again whenever it changes, polled every
-    /// DUR (`-w 2s`, `-w 500ms`, `-w 2` = seconds; bare `-w` is 1s, or
-    /// EAT_WATCH_INTERVAL_MS; a command or a directory polls no faster than
-    /// 250ms). needs a tty and one file, one directory or a command; with no
-    /// path and nothing piped in it watches the working directory.
-    #[argh(option, short = 'w')]
-    pub(crate) watch: Option<PollInterval>,
-
-    /// list a directory as a tree, DEPTH levels deep (`-T 2`; bare `-T` is
-    /// every level). `.git` and git-ignored directories are not entered.
-    #[argh(option, short = 'T')]
-    pub(crate) tree: Option<TreeDepth>,
-
-    /// run a command and show its stdout instead of reading files. the
-    /// positional arguments are the command, so put `--` before it:
-    /// `eat -x -- git diff main..HEAD`
-    #[argh(switch, short = 'x')]
-    pub(crate) exec: bool,
-
-    /// print known languages and exit (format: pretty, plain, json; defaults to pretty)
-    #[argh(option, short = 'L')]
-    pub(crate) list_languages: Option<ListFormatArg>,
-
-    /// print version and exit
-    #[argh(switch)]
-    pub(crate) version: bool,
-
-    /// files to read (use - for stdin); a directory is listed. with -x,
-    /// the command and its arguments
-    #[argh(positional)]
-    pub(crate) files: Vec<String>,
-}
+Short options combine, each with its value: -wT, -nw2sT, -T2w.
+";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum ColorMode {
@@ -94,8 +89,8 @@ pub(crate) enum ColorMode {
     Never,
 }
 
-impl argh::FromArgValue for ColorMode {
-    fn from_arg_value(value: &str) -> Result<Self, String> {
+impl ColorMode {
+    fn parse(value: &str) -> Result<Self, String> {
         match value {
             "auto" => Ok(ColorMode::Auto),
             "always" => Ok(ColorMode::Always),
@@ -162,8 +157,8 @@ pub(crate) enum PagingMode {
     Never,
 }
 
-impl argh::FromArgValue for PagingMode {
-    fn from_arg_value(value: &str) -> Result<Self, String> {
+impl PagingMode {
+    fn parse(value: &str) -> Result<Self, String> {
         match value {
             "auto" => Ok(PagingMode::Auto),
             "always" => Ok(PagingMode::Always),
@@ -180,8 +175,8 @@ pub(crate) enum WrapMode {
     Never,
 }
 
-impl argh::FromArgValue for WrapMode {
-    fn from_arg_value(value: &str) -> Result<Self, String> {
+impl WrapMode {
+    fn parse(value: &str) -> Result<Self, String> {
         match value {
             "auto" => Ok(WrapMode::Auto),
             "always" => Ok(WrapMode::Always),
@@ -212,6 +207,15 @@ impl PollInterval {
 
     /// default poll interval applied when `-w` is given w/out a value.
     pub const DEFAULT: std::time::Duration = std::time::Duration::from_secs(1);
+
+    /// The interval when none was given: `EAT_WATCH_INTERVAL_MS` if it is
+    /// set to a positive number, [`PollInterval::DEFAULT`] otherwise.
+    pub fn from_env() -> Self {
+        let ms = std::env::var("EAT_WATCH_INTERVAL_MS").ok();
+        ms.and_then(|ms| ms.parse::<u64>().ok())
+            .and_then(|ms| Self::parse(&format!("{ms}ms")).ok())
+            .unwrap_or(PollInterval(Self::DEFAULT))
+    }
 
     pub fn parse(value: &str) -> Result<Self, String> {
         let s = value.trim();
@@ -245,32 +249,22 @@ impl PollInterval {
     }
 }
 
-impl argh::FromArgValue for PollInterval {
-    fn from_arg_value(value: &str) -> Result<Self, String> {
-        Self::parse(value)
-    }
-}
-
 /// `-T`'s depth: a positive count of levels, or `all`, which bare `-T`
-/// is rewritten to.
+/// means.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct TreeDepth(pub(crate) usize);
 
 impl TreeDepth {
+    const ALL: TreeDepth = TreeDepth(usize::MAX);
+
     pub(crate) fn parse(value: &str) -> Result<Self, String> {
         if value == "all" {
-            return Ok(TreeDepth(usize::MAX));
+            return Ok(TreeDepth::ALL);
         }
         match value.parse::<usize>() {
             Ok(n) if n > 0 => Ok(TreeDepth(n)),
             _ => Err(format!("invalid depth: {value} (expected a positive number or all)")),
         }
-    }
-}
-
-impl argh::FromArgValue for TreeDepth {
-    fn from_arg_value(value: &str) -> Result<Self, String> {
-        Self::parse(value)
     }
 }
 
@@ -303,29 +297,6 @@ pub(crate) fn parse_line_range(s: &str) -> Result<LineRange, String> {
     Ok(LineRange { start, end })
 }
 
-/// parse argv with one ergonomic adjustment: bare `-L` / `--list-languages` (no value
-/// following, or a non-format value following) is rewritten to `-L pretty` so the user
-/// can type `eat -L` and get the default pretty listing.
-/// Print argh help output, inserting ` --eat` into the Usage line when invoked
-/// via `edit --eat` so the user sees `Usage: edit --eat [options]`.
-pub(crate) fn print_help_maybe_eat(help: &str, via_eat_flag: bool, argv0: &str) {
-    if !via_eat_flag {
-        println!("{help}");
-        return;
-    }
-    if let Some((first, rest)) = help.split_once('\n') {
-        let prefix = format!("Usage: {argv0}");
-        if let Some(args) = first.strip_prefix(&prefix) {
-            println!("Usage: {argv0} --eat{args}");
-        } else {
-            println!("{first}");
-        }
-        println!("{rest}");
-    } else {
-        println!("{help}");
-    }
-}
-
 /// File stem of argv[0], used as the program name prefix in messages.
 pub(crate) fn prog_name() -> String {
     std::env::args_os()
@@ -337,9 +308,9 @@ pub(crate) fn prog_name() -> String {
         .unwrap_or_else(|| "eat".to_string())
 }
 
+/// The process's argv as a [`Cli`]. Help and usage errors exit from here.
 pub(crate) fn parse_cli(via_eat_flag: bool) -> Cli {
-    use argh::FromArgs;
-    // argh parses `&str`, so a name that is not utf-8 can't reach eat at all.
+    // The parser takes `&str`, so a name that is not utf-8 can't reach eat.
     let argv: Vec<String> = match std::env::args_os().map(|a| a.into_string()).collect() {
         Ok(argv) => argv,
         Err(bad) => {
@@ -347,170 +318,280 @@ pub(crate) fn parse_cli(via_eat_flag: bool) -> Cli {
             std::process::exit(2);
         }
     };
-    if argv.is_empty() {
+    let Some((argv0, args)) = argv.split_first() else {
         eprintln!("{}: empty argv", prog_name());
         std::process::exit(1);
-    }
+    };
+    let invoked = if via_eat_flag { format!("{argv0} --eat") } else { argv0.clone() };
 
-    if asks_for_help(&argv) {
-        let help_argv: [&str; 2] = [argv[0].as_str(), "--help"];
-        match Cli::from_args(&[help_argv[0]], &help_argv[1..]) {
-            Ok(_) => unreachable!(),
-            Err(early_exit) => match early_exit.status {
-                Ok(()) => {
-                    print_help_maybe_eat(&early_exit.output, via_eat_flag, argv[0].as_str());
-                    std::process::exit(0);
+    match parse_argv(args, via_eat_flag, PollInterval::from_env()) {
+        Ok(Parsed::Run(cli)) => cli,
+        Ok(Parsed::Help) => {
+            print!("Usage: {invoked} [OPTIONS] [--] [FILES...]\n\n{HELP}");
+            std::process::exit(0);
+        }
+        Err(e) => {
+            eprintln!("{}: {e}\nRun {invoked} --help for more information.", prog_name());
+            std::process::exit(2);
+        }
+    }
+}
+
+#[derive(Debug, PartialEq)]
+pub(crate) enum Parsed {
+    Run(Cli),
+    Help,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Opt {
+    Language,
+    Plain,
+    Number,
+    LineRange,
+    Color,
+    Paging,
+    Wrap,
+    Watch,
+    Tree,
+    Exec,
+    ListLanguages,
+    Version,
+    Help,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Takes {
+    Nothing,
+    Value,
+    /// A value that may be left out. A separate token is only taken for it
+    /// when it parses as one, so `-w FILE` is a bare `-w` and a file.
+    MaybeValue,
+}
+
+const OPTIONS: [(Opt, Option<char>, &str, Takes); 13] = [
+    (Opt::Language, Some('l'), "language", Takes::Value),
+    (Opt::Plain, Some('p'), "plain", Takes::Nothing),
+    (Opt::Number, Some('n'), "number", Takes::Nothing),
+    (Opt::LineRange, None, "line-range", Takes::Value),
+    (Opt::Color, None, "color", Takes::Value),
+    (Opt::Paging, None, "paging", Takes::Value),
+    (Opt::Wrap, None, "wrap", Takes::Value),
+    (Opt::Watch, Some('w'), "watch", Takes::MaybeValue),
+    (Opt::Tree, Some('T'), "tree", Takes::MaybeValue),
+    (Opt::Exec, Some('x'), "exec", Takes::Nothing),
+    (Opt::ListLanguages, Some('L'), "list-languages", Takes::MaybeValue),
+    (Opt::Version, None, "version", Takes::Nothing),
+    (Opt::Help, Some('h'), "help", Takes::Nothing),
+];
+
+/// `args` is the argv after the program name; `watch_default` is what a
+/// bare `-w` polls at. An option given twice takes its last value.
+pub(crate) fn parse_argv(
+    args: &[String],
+    via_eat_flag: bool,
+    watch_default: PollInterval,
+) -> Result<Parsed, String> {
+    if asks_for_help(args) {
+        return Ok(Parsed::Help);
+    }
+    let mut cli = Cli::default();
+    let mut rest = args;
+    while let Some((arg, after)) = rest.split_first() {
+        rest = after;
+        if arg == "--" {
+            cli.files.extend_from_slice(rest);
+            break;
+        } else if via_eat_flag && arg == "--eat" {
+            // How `edit --eat` got here, not an option of eat's.
+        } else if let Some(long) = arg.strip_prefix("--") {
+            let (name, value) = match long.split_once('=') {
+                Some((name, value)) => (name, Some(value)),
+                None => (long, None),
+            };
+            let Some(&(opt, _, _, takes)) = OPTIONS.iter().find(|o| o.2 == name) else {
+                return Err(format!("unrecognized option '--{name}'"));
+            };
+            let shown = format!("--{name}");
+            match value {
+                Some(_) if takes == Takes::Nothing => {
+                    return Err(format!("option '{shown}' takes no value"));
                 }
-                Err(()) => {
-                    eprintln!("{}", early_exit.output);
-                    std::process::exit(1);
+                Some(value) => cli.set(opt, &shown, value)?,
+                None => cli.set_from_next(opt, takes, &shown, &mut rest, watch_default)?,
+            }
+        } else if let Some(cluster) = arg.strip_prefix('-')
+            && !cluster.is_empty()
+        {
+            if parse_cluster(&mut cli, cluster, &mut rest, watch_default)? {
+                return Ok(Parsed::Help);
+            }
+        } else {
+            cli.files.push(arg.clone());
+        }
+    }
+    Ok(Parsed::Run(cli))
+}
+
+/// `-h` / `--help` anywhere before `--` wins over whatever else is wrong
+/// with the line. Past it they belong to the paths or, with `-x`, the
+/// command.
+fn asks_for_help(args: &[String]) -> bool {
+    args.iter().take_while(|a| *a != "--").any(|a| a == "-h" || a == "--help")
+}
+
+/// The letters after a single dash, `wT` or `nw2sT`. What follows an
+/// option that takes a value is that value if all of it is one. For an
+/// optional value it may also be just the front of it, and the letters go
+/// on from there. Only the last option can take the next token. True if
+/// one of the letters asked for help.
+fn parse_cluster(
+    cli: &mut Cli,
+    cluster: &str,
+    rest: &mut &[String],
+    watch_default: PollInterval,
+) -> Result<bool, String> {
+    let mut letters = cluster;
+    while let Some(c) = letters.chars().next() {
+        letters = &letters[c.len_utf8()..];
+        let Some(&(opt, _, _, takes)) = OPTIONS.iter().find(|o| o.1 == Some(c)) else {
+            return Err(if cluster.chars().count() == 1 {
+                format!("unrecognized option '-{c}'")
+            } else {
+                format!("unrecognized option '-{c}' in '-{cluster}'")
+            });
+        };
+        if opt == Opt::Help {
+            return Ok(true);
+        }
+        let shown = format!("-{c}");
+        if let Some(value) = letters.strip_prefix('=') {
+            if takes == Takes::Nothing {
+                return Err(format!("option '{shown}' takes no value"));
+            }
+            cli.set(opt, &shown, value)?;
+            return Ok(false);
+        }
+        match takes {
+            Takes::Nothing => cli.switch(opt),
+            _ if letters.is_empty() => {
+                cli.set_from_next(opt, takes, &shown, rest, watch_default)?;
+            }
+            Takes::Value => {
+                cli.set(opt, &shown, letters)?;
+                return Ok(false);
+            }
+            Takes::MaybeValue => match attached_value_len(opt, letters) {
+                0 => cli.set_default(opt, watch_default),
+                n => {
+                    cli.set(opt, &shown, &letters[..n])?;
+                    letters = &letters[n..];
                 }
             },
         }
     }
+    Ok(false)
+}
 
-    let watch_default = std::env::var("EAT_WATCH_INTERVAL_MS")
-        .ok()
-        .and_then(|s| s.parse::<u64>().ok())
-        .map(|ms| format!("{ms}ms"))
-        .unwrap_or_else(|| format!("{}ms", PollInterval::DEFAULT.as_millis()));
-    match parse_argv(&argv, via_eat_flag, &watch_default) {
-        Ok(c) => c,
-        Err(early_exit) => match early_exit.status {
-            Ok(()) => {
-                print_help_maybe_eat(&early_exit.output, via_eat_flag, &argv[0]);
-                std::process::exit(0);
-            }
-            Err(()) => {
-                eprintln!(
-                    "{}\nRun {}{} for more information.",
-                    early_exit.output,
-                    argv[0],
-                    if via_eat_flag { " --eat --help" } else { " --help" },
-                );
-                std::process::exit(2);
+/// How much of `letters` is the value of the optional-value option before
+/// it: all of it if it parses, else a leading number (with its unit, for a
+/// duration), else none.
+fn attached_value_len(opt: Opt, letters: &str) -> usize {
+    if opt.accepts(letters) {
+        return letters.len();
+    }
+    let number = |decimal: bool| {
+        letters
+            .find(|c: char| !(c.is_ascii_digit() || (decimal && c == '.')))
+            .unwrap_or(letters.len())
+    };
+    match opt {
+        Opt::Watch => match number(true) {
+            0 => 0,
+            n => {
+                let unit = ["ms", "s", "m"].into_iter().find(|u| letters[n..].starts_with(u));
+                n + unit.map_or(0, str::len)
             }
         },
+        Opt::Tree => number(false),
+        _ => 0,
     }
 }
 
-/// `-h` / `--help` anywhere before `--`. Past it they belong to the paths
-/// or, with `-x`, the command.
-fn asks_for_help(argv: &[String]) -> bool {
-    argv.iter().skip(1).take_while(|a| *a != "--").any(|a| a == "-h" || a == "--help")
-}
-
-/// Stands in for a bare `-` on its way through argh, which reads anything
-/// starting with a dash as an option. Mapped back once the positionals are
-/// out the other side.
-const STDIN_TOKEN: &str = "\u{1}stdin";
-
-/// [`rewrite_argv`], argh, and the stdin stand-in undone.
-fn parse_argv(
-    argv: &[String],
-    via_eat_flag: bool,
-    watch_default: &str,
-) -> Result<Cli, argh::EarlyExit> {
-    use argh::FromArgs;
-    let rewritten = rewrite_argv(argv, via_eat_flag, watch_default);
-    let strs: Vec<&str> = rewritten.iter().map(|s| s.as_str()).collect();
-    let mut cli = Cli::from_args(&[strs[0]], &strs[1..])?;
-    for f in &mut cli.files {
-        if f == STDIN_TOKEN {
-            *f = "-".to_string();
+impl Opt {
+    /// Whether `value` is one this optional-value option would take.
+    fn accepts(self, value: &str) -> bool {
+        match self {
+            Opt::Watch => PollInterval::parse(value).is_ok(),
+            Opt::Tree => TreeDepth::parse(value).is_ok(),
+            Opt::ListLanguages => ListFormat::parse(value).is_ok(),
+            _ => false,
         }
     }
-    Ok(cli)
 }
 
-/// The argv as argh will see it: `--eat` stripped, a bare `-` stood in
-/// for, an attached option value split off, and the two options with an
-/// optional value (`-L`, `-w`) given their default when the next token is
-/// not one. Everything after `--`
-/// passes through untouched, since from there on the tokens are paths or,
-/// with `-x`, a command.
-fn rewrite_argv(argv: &[String], via_eat_flag: bool, watch_default: &str) -> Vec<String> {
-    let mut rewritten: Vec<String> = Vec::with_capacity(argv.len() + 1);
-    rewritten.push(argv[0].clone());
-    let mut i = 1;
-    while i < argv.len() {
-        let a = &argv[i];
-        if a == "--" {
-            rewritten.extend(argv[i..].iter().cloned());
-            break;
-        } else if a == "-" {
-            rewritten.push(STDIN_TOKEN.to_string());
-            i += 1;
-        } else if via_eat_flag && a == "--eat" {
-            // strip --eat injected by `edit --eat` before argh sees it
-            i += 1;
-        } else if a == "-L" || a == "--list-languages" {
-            rewritten.push(a.clone());
-            let next_is_format =
-                argv.get(i + 1).is_some_and(|n| matches!(n.as_str(), "pretty" | "plain" | "json"));
-            if !next_is_format {
-                rewritten.push("pretty".to_string());
-            }
-            i += 1;
-        } else if a == "-w" || a == "--watch" {
-            rewritten.push(a.clone());
-            let next = argv.get(i + 1);
-            if next.is_some_and(|n| PollInterval::parse(n).is_ok()) {
-                rewritten.push(next.unwrap().clone());
-                i += 2;
-            } else {
-                rewritten.push(watch_default.to_string());
-                i += 1;
-            }
-        } else if a == "-T" || a == "--tree" {
-            rewritten.push(a.clone());
-            let next = argv.get(i + 1);
-            if next.is_some_and(|n| TreeDepth::parse(n).is_ok()) {
-                rewritten.push(next.unwrap().clone());
-                i += 2;
-            } else {
-                rewritten.push("all".to_string());
-                i += 1;
-            }
-        } else if let Some((flag, value)) = split_attached_value(a) {
-            rewritten.push(flag);
-            rewritten.push(value.to_string());
-            i += 1;
-        } else {
-            rewritten.push(a.clone());
-            i += 1;
+impl Cli {
+    fn switch(&mut self, opt: Opt) {
+        match opt {
+            Opt::Plain => self.plain = true,
+            Opt::Number => self.number = true,
+            Opt::Exec => self.exec = true,
+            Opt::Version => self.version = true,
+            _ => unreachable!("{opt:?} is not a switch"),
         }
     }
-    rewritten
-}
 
-/// Every option of [`Cli`] that takes a value, as (short, long).
-const VALUE_OPTIONS: [(Option<char>, &str); 8] = [
-    (Some('l'), "language"),
-    (Some('T'), "tree"),
-    (None, "line-range"),
-    (None, "color"),
-    (None, "paging"),
-    (None, "wrap"),
-    (Some('w'), "watch"),
-    (Some('L'), "list-languages"),
-];
-
-/// `-w3s`, `-w=3s` and `--watch=3s` as the flag and its value, which argh
-/// only takes as two tokens. The value is not checked here, so a bad or
-/// empty one still reaches argh and gets its error.
-fn split_attached_value(arg: &str) -> Option<(String, &str)> {
-    if let Some(rest) = arg.strip_prefix("--") {
-        let (name, value) = rest.split_once('=')?;
-        VALUE_OPTIONS.iter().any(|&(_, long)| long == name).then(|| (format!("--{name}"), value))
-    } else {
-        let mut chars = arg.strip_prefix('-')?.chars();
-        let short = chars.next()?;
-        let value = chars.as_str();
-        if value.is_empty() || !VALUE_OPTIONS.iter().any(|&(s, _)| s == Some(short)) {
-            return None;
+    fn set(&mut self, opt: Opt, shown: &str, value: &str) -> Result<(), String> {
+        let bad = |e: String| format!("option '{shown}': {e}");
+        match opt {
+            Opt::Language => self.language = Some(value.to_string()),
+            Opt::LineRange => self.line_range = Some(value.to_string()),
+            Opt::Color => self.color = ColorMode::parse(value).map_err(bad)?,
+            Opt::Paging => self.paging = PagingMode::parse(value).map_err(bad)?,
+            Opt::Wrap => self.wrap = WrapMode::parse(value).map_err(bad)?,
+            Opt::Watch => self.watch = Some(PollInterval::parse(value).map_err(bad)?),
+            Opt::Tree => self.tree = Some(TreeDepth::parse(value).map_err(bad)?),
+            Opt::ListLanguages => {
+                self.list_languages = Some(ListFormat::parse(value).map_err(bad)?);
+            }
+            _ => unreachable!("{opt:?} takes no value"),
         }
-        Some((format!("-{short}"), value.strip_prefix('=').unwrap_or(value)))
+        Ok(())
+    }
+
+    fn set_default(&mut self, opt: Opt, watch_default: PollInterval) {
+        match opt {
+            Opt::Watch => self.watch = Some(watch_default),
+            Opt::Tree => self.tree = Some(TreeDepth::ALL),
+            Opt::ListLanguages => self.list_languages = Some(ListFormat::Pretty),
+            _ => unreachable!("{opt:?} has no default value"),
+        }
+    }
+
+    /// An option with nothing attached: its value is the next token, if it
+    /// needs one or the token is one.
+    fn set_from_next(
+        &mut self,
+        opt: Opt,
+        takes: Takes,
+        shown: &str,
+        rest: &mut &[String],
+        watch_default: PollInterval,
+    ) -> Result<(), String> {
+        let next = rest.first();
+        match (takes, next) {
+            (Takes::Nothing, _) => self.switch(opt),
+            (Takes::Value, None) => return Err(format!("option '{shown}' needs a value")),
+            (Takes::MaybeValue, next) if !next.is_some_and(|n| opt.accepts(n)) => {
+                self.set_default(opt, watch_default);
+            }
+            (_, Some(value)) => {
+                self.set(opt, shown, value)?;
+                *rest = &rest[1..];
+            }
+            (Takes::MaybeValue, None) => unreachable!("no token is not a value"),
+        }
+        Ok(())
     }
 }
 
@@ -522,147 +603,172 @@ fn split_attached_value(arg: &str) -> Option<(String, &str)> {
 #[cfg(test)]
 #[allow(clippy::items_after_test_module)]
 mod tests {
+    use std::time::Duration;
+
     use super::*;
 
     // shebang + content-sniff tests now live in `lsh_defs::detect::tests` --
     // the impls moved to the shared crate so both `eat` and `edit` consume the
     // same detection logic.
 
-    // --- argv rewrite ---
+    // --- argv ---
 
     fn argv(parts: &[&str]) -> Vec<String> {
         parts.iter().map(|s| s.to_string()).collect()
     }
 
-    fn rewrite(parts: &[&str]) -> Vec<String> {
-        rewrite_argv(&argv(parts), false, "1000ms")
+    const SECOND: PollInterval = PollInterval(PollInterval::DEFAULT);
+
+    fn try_parse(parts: &[&str]) -> Result<Parsed, String> {
+        parse_argv(&argv(parts), false, SECOND)
     }
 
-    #[test]
-    fn rewrite_gives_bare_list_languages_a_format() {
-        assert_eq!(rewrite(&["eat", "-L"]), argv(&["eat", "-L", "pretty"]));
-        assert_eq!(rewrite(&["eat", "-L", "json"]), argv(&["eat", "-L", "json"]));
-    }
-
-    #[test]
-    fn rewrite_gives_bare_watch_the_default() {
-        assert_eq!(rewrite(&["eat", "-w", "x.log"]), argv(&["eat", "-w", "1000ms", "x.log"]));
-        assert_eq!(rewrite(&["eat", "-w", "2s", "x.log"]), argv(&["eat", "-w", "2s", "x.log"]));
-        assert_eq!(rewrite(&["eat", "-w"]), argv(&["eat", "-w", "1000ms"]));
-        assert_eq!(rewrite(&["eat", "-w", "--", "x"]), argv(&["eat", "-w", "1000ms", "--", "x"]));
-    }
-
-    #[test]
-    fn options_take_an_attached_value() {
-        for form in ["-w3s", "-w=3s", "--watch=3s"] {
-            let cli = parse_argv(&argv(&["eat", form, "-x", "git", "diff"]), false, "1000ms")
-                .unwrap_or_else(|e| panic!("{form}: {}", e.output));
-            assert_eq!(cli.watch, Some(PollInterval(std::time::Duration::from_secs(3))), "{form}");
-            assert_eq!(cli.files, argv(&["git", "diff"]), "{form}");
+    fn parse(parts: &[&str]) -> Cli {
+        match try_parse(parts) {
+            Ok(Parsed::Run(cli)) => cli,
+            other => panic!("{parts:?}: {other:?}"),
         }
-        for form in ["-lrust", "-l=rust", "--language=rust"] {
-            let cli = parse_argv(&argv(&["eat", form, "a.txt"]), false, "1000ms").unwrap();
-            assert_eq!(cli.language.as_deref(), Some("rust"), "{form}");
-        }
-        for form in ["-Ljson", "-L=json", "--list-languages=json"] {
-            let cli = parse_argv(&argv(&["eat", form]), false, "1000ms").unwrap();
-            assert_eq!(cli.list_languages, Some(ListFormatArg(ListFormat::Json)), "{form}");
-        }
-        let cli = parse_argv(
-            &argv(&["eat", "--color=never", "--paging=never", "--wrap=never", "--line-range=2:"]),
-            false,
-            "1000ms",
-        )
-        .unwrap();
-        assert_eq!(
-            (cli.color, cli.paging, cli.wrap, cli.line_range.as_deref()),
-            (ColorMode::Never, PagingMode::Never, WrapMode::Never, Some("2:"))
-        );
-        // the value is the option's to reject, never a fallback to the default.
-        for form in ["-w=", "-wjunk", "--watch=junk", "-L=junk", "--color=", "-n=1", "--plain=1"] {
-            assert!(parse_argv(&argv(&["eat", form, "a.txt"]), false, "1000ms").is_err(), "{form}");
-        }
-        assert_eq!(rewrite(&["eat", "--", "-w3s"]), argv(&["eat", "--", "-w3s"]));
     }
 
-    /// argh's usage line is the source of truth for which options take a
-    /// value; the table the attached-value split reads must agree with it.
-    #[test]
-    fn value_options_match_the_cli() {
-        let help = Cli::from_args(&["eat"], &["--help"]).unwrap_err().output;
-        let usage = help.lines().next().unwrap();
-        let mut from_usage: Vec<&str> = usage
-            .split('[')
-            .filter(|group| group.starts_with('-') && group.contains('<'))
-            .filter_map(|group| group.split_whitespace().next())
-            .collect();
-        from_usage.sort();
-        let mut from_table: Vec<String> = VALUE_OPTIONS
-            .iter()
-            .map(|&(short, long)| short.map_or(format!("--{long}"), |c| format!("-{c}")))
-            .collect();
-        from_table.sort();
-        assert_eq!(from_usage, from_table, "{usage}");
+    fn secs(n: u64) -> Option<PollInterval> {
+        Some(PollInterval(Duration::from_secs(n)))
     }
 
     #[test]
-    fn help_only_before_the_separator() {
-        assert!(asks_for_help(&argv(&["eat", "a.txt", "--help"])));
-        assert!(asks_for_help(&argv(&["eat", "-x", "-h", "--", "ls"])));
-        assert!(!asks_for_help(&argv(&["eat", "-x", "--", "ls", "--help"])));
-        assert!(!asks_for_help(&argv(&["eat", "--", "-h"])));
-        let cli = parse_argv(&argv(&["eat", "-x", "--", "ls", "--help"]), false, "1000ms").unwrap();
-        assert_eq!(cli.files, argv(&["ls", "--help"]));
-    }
-
-    #[test]
-    fn rewrite_gives_bare_tree_every_level() {
-        assert_eq!(rewrite(&["eat", "-T", "src"]), argv(&["eat", "-T", "all", "src"]));
-        assert_eq!(rewrite(&["eat", "-T", "2", "src"]), argv(&["eat", "-T", "2", "src"]));
-        assert_eq!(rewrite(&["eat", "-T2", "src"]), argv(&["eat", "-T", "2", "src"]));
-        assert_eq!(rewrite(&["eat", "--tree=3"]), argv(&["eat", "--tree", "3"]));
-        let cli = parse_argv(&argv(&["eat", "-T", "."]), false, "1000ms").unwrap();
-        assert_eq!(cli.tree, Some(TreeDepth(usize::MAX)));
-        assert_eq!(cli.files, argv(&["."]));
+    fn an_optional_value_is_the_next_token_only_when_it_parses() {
+        let cases: [(&[&str], Cli); 11] = [
+            (&["-L"], Cli { list_languages: Some(ListFormat::Pretty), ..Cli::default() }),
+            (&["-L", "json"], Cli { list_languages: Some(ListFormat::Json), ..Cli::default() }),
+            (&["-w"], Cli { watch: secs(1), ..Cli::default() }),
+            (&["-w", "x.log"], Cli { watch: secs(1), files: argv(&["x.log"]), ..Cli::default() }),
+            (
+                &["--watch", "2s", "x.log"],
+                Cli { watch: secs(2), files: argv(&["x.log"]), ..Cli::default() },
+            ),
+            (&["-w", "--", "2s"], Cli { watch: secs(1), files: argv(&["2s"]), ..Cli::default() }),
+            (&["-w", "-n"], Cli { watch: secs(1), number: true, ..Cli::default() }),
+            (
+                &["-T", "src"],
+                Cli { tree: Some(TreeDepth::ALL), files: argv(&["src"]), ..Cli::default() },
+            ),
+            (
+                &["-T", "2", "src"],
+                Cli { tree: Some(TreeDepth(2)), files: argv(&["src"]), ..Cli::default() },
+            ),
+            (&["--tree=3"], Cli { tree: Some(TreeDepth(3)), ..Cli::default() }),
+            // twice, the last one counts.
+            (&["-T", "-T2"], Cli { tree: Some(TreeDepth(2)), ..Cli::default() }),
+        ];
+        for (args, want) in cases {
+            assert_eq!(parse(args), want, "{args:?}");
+        }
         assert!(TreeDepth::parse("0").is_err());
         assert!(TreeDepth::parse("x").is_err());
     }
 
     #[test]
-    fn rewrite_leaves_everything_after_the_separator_alone() {
+    fn options_take_an_attached_value() {
+        for form in ["-w3s", "-w=3s", "--watch=3s"] {
+            let cli = parse(&[form, "-x", "git", "diff"]);
+            assert_eq!(cli.watch, secs(3), "{form}");
+            assert_eq!(cli.files, argv(&["git", "diff"]), "{form}");
+        }
+        for form in ["-lrust", "-l=rust", "--language=rust"] {
+            assert_eq!(parse(&[form, "a.txt"]).language.as_deref(), Some("rust"), "{form}");
+        }
+        for form in ["-Ljson", "-L=json", "--list-languages=json"] {
+            assert_eq!(parse(&[form]).list_languages, Some(ListFormat::Json), "{form}");
+        }
+        let cli = parse(&["--color=never", "--paging=never", "--wrap=never", "--line-range=2:"]);
         assert_eq!(
-            rewrite(&["eat", "-x", "--", "ls", "-L"]),
-            argv(&["eat", "-x", "--", "ls", "-L"])
+            (cli.color, cli.paging, cli.wrap, cli.line_range.as_deref()),
+            (ColorMode::Never, PagingMode::Never, WrapMode::Never, Some("2:"))
         );
-        assert_eq!(rewrite(&["eat", "--", "-w"]), argv(&["eat", "--", "-w"]));
+        // the value is the option's to reject, never a fallback to the default.
+        for form in ["-w=", "-w0", "-wjunk", "--watch=junk", "-L=junk", "--color=", "-T0"] {
+            assert!(try_parse(&[form, "a.txt"]).is_err(), "{form}");
+        }
+        for form in ["-n=1", "--plain=1", "-nw=junk", "-l", "--color", "-q", "-nq", "--bogus"] {
+            assert!(try_parse(&[form]).is_err(), "{form}");
+        }
     }
 
     #[test]
-    fn a_bare_dash_is_a_positional() {
-        let cli = parse_argv(&argv(&["eat", "-n", "-"]), false, "1000ms").unwrap();
-        assert!(cli.number);
-        assert_eq!(cli.files, argv(&["-"]));
-        let cli = parse_argv(&argv(&["eat", "-x", "cat", "-", "-n"]), false, "1000ms").unwrap();
-        assert_eq!(cli.files, argv(&["cat", "-"]));
-        assert!(cli.number);
-        let cli = parse_argv(&argv(&["eat", "--", "-"]), false, "1000ms").unwrap();
-        assert_eq!(cli.files, argv(&["-"]));
+    fn short_options_combine() {
+        let all = Some(TreeDepth::ALL);
+        let cases: [(&[&str], Cli); 11] = [
+            (&["-wT"], Cli { watch: secs(1), tree: all, ..Cli::default() }),
+            (&["-Tw"], Cli { watch: secs(1), tree: all, ..Cli::default() }),
+            (&["-pn"], Cli { plain: true, number: true, ..Cli::default() }),
+            (&["-nwT"], Cli { number: true, watch: secs(1), tree: all, ..Cli::default() }),
+            (&["-w2sT"], Cli { watch: secs(2), tree: all, ..Cli::default() }),
+            (&["-w2T3n"], {
+                Cli { watch: secs(2), tree: Some(TreeDepth(3)), number: true, ..Cli::default() }
+            }),
+            (&["-w1mT"], Cli { watch: secs(60), tree: all, ..Cli::default() }),
+            (&["-T2w"], Cli { watch: secs(1), tree: Some(TreeDepth(2)), ..Cli::default() }),
+            (&["-Tall"], Cli { tree: all, ..Cli::default() }),
+            // the last one still reads the next token, and only the last.
+            (&["-Tw", "2s"], Cli { watch: secs(2), tree: all, ..Cli::default() }),
+            (
+                &["-wT", "2s"],
+                Cli { watch: secs(1), tree: all, files: argv(&["2s"]), ..Cli::default() },
+            ),
+        ];
+        for (args, want) in cases {
+            assert_eq!(parse(args), want, "{args:?}");
+        }
+        // a required value takes the rest of the letters, whatever they are.
+        assert_eq!(parse(&["-nlwT"]).language.as_deref(), Some("wT"));
+        assert_eq!(try_parse(&["-nh"]), Ok(Parsed::Help));
     }
 
     #[test]
-    fn rewrite_strips_the_eat_flag_only_when_injected() {
-        let out = rewrite_argv(&argv(&["edit", "--eat", "a.txt"]), true, "1000ms");
-        assert_eq!(out, argv(&["edit", "a.txt"]));
-        let out = rewrite_argv(&argv(&["eat", "--", "--eat"]), true, "1000ms");
-        assert_eq!(out, argv(&["eat", "--", "--eat"]));
+    fn the_help_lists_every_option() {
+        for (_, short, long, takes) in OPTIONS {
+            let line = HELP
+                .lines()
+                .find(|l| l.trim_start().starts_with('-') && l.contains(&format!("--{long}")))
+                .unwrap_or_else(|| panic!("--{long} is not in the help"));
+            if let Some(c) = short {
+                assert!(line.trim_start().starts_with(&format!("-{c}, ")), "{line}");
+            }
+            let value = line.split(&format!("--{long}")).nth(1).unwrap();
+            let shown = match value.strip_prefix(' ').and_then(|v| v.chars().next()) {
+                Some('[') => Takes::MaybeValue,
+                Some(c) if c.is_ascii_uppercase() => Takes::Value,
+                _ => Takes::Nothing,
+            };
+            assert_eq!(shown, takes, "{line}");
+        }
+        assert!(HELP.lines().all(|l| l.len() <= 80));
     }
 
-    /// Every argv up to four tokens over the alphabet the two-stage parse
-    /// (rewrite, then argh) can trip over, checked against the rules the
-    /// matrix promises rather than against expected outputs.
+    #[test]
+    fn help_only_before_the_separator() {
+        assert_eq!(try_parse(&["a.txt", "--bogus", "--help"]), Ok(Parsed::Help));
+        assert_eq!(try_parse(&["-x", "-h", "--", "ls"]), Ok(Parsed::Help));
+        assert_eq!(parse(&["-x", "--", "ls", "--help"]).files, argv(&["ls", "--help"]));
+        assert_eq!(parse(&["--", "-h"]).files, argv(&["-h"]));
+        // a word, not an option.
+        assert_eq!(parse(&["-x", "git", "help"]).files, argv(&["git", "help"]));
+    }
+
+    #[test]
+    fn the_eat_flag_is_dropped_only_when_injected() {
+        let with = |args: &[&str]| parse_argv(&argv(args), true, SECOND);
+        let files = |files: &[&str]| Ok(Parsed::Run(Cli { files: argv(files), ..Cli::default() }));
+        assert_eq!(with(&["--eat", "a.txt"]), files(&["a.txt"]));
+        assert_eq!(with(&["--", "--eat"]), files(&["--eat"]));
+        assert!(try_parse(&["--eat", "a.txt"]).is_err());
+    }
+
+    /// Every argv up to four tokens over the alphabet the parser can trip
+    /// over, checked against the rules the matrix promises rather than
+    /// against expected outputs.
     #[test]
     fn every_short_argv_parses_by_the_rules() {
-        const ALPHABET: [&str; 7] = ["-w", "2s", "-x", "--", "a.txt", "-", "-n"];
+        const ALPHABET: [&str; 8] = ["-w", "2s", "-x", "--", "a.txt", "-", "-n", "-nw"];
         let mut count = 0;
         let mut stack: Vec<Vec<&str>> = vec![vec![]];
         while let Some(seq) = stack.pop() {
@@ -674,56 +780,33 @@ mod tests {
                 }
             }
             count += 1;
-            let mut raw = vec!["eat"];
-            raw.extend(&seq);
-            let rewritten = rewrite_argv(&argv(&raw), false, "1000ms");
-            let strs: Vec<&str> = rewritten.iter().map(String::as_str).collect();
-            let before_sep: Vec<&str> = seq.iter().copied().take_while(|t| *t != "--").collect();
-            let after_sep: Vec<&str> = match seq.iter().position(|t| *t == "--") {
-                Some(i) => seq[i + 1..].to_vec(),
-                None => vec![],
-            };
+            let cli = parse(&seq);
+            let sep = seq.iter().position(|t| *t == "--").unwrap_or(seq.len());
+            let (before, after) = (&seq[..sep], seq.get(sep + 1..).unwrap_or(&[]));
+            let is_watch = |t: &str| t == "-w" || t == "-nw";
 
-            // the rewrite never touches the separator or anything after it.
-            if seq.contains(&"--") {
-                let tail: Vec<&str> =
-                    strs.iter().rev().take(after_sep.len()).rev().copied().collect();
-                assert_eq!(tail, after_sep, "{seq:?}: rewritten {strs:?}");
+            // flags are only flags before the separator.
+            assert_eq!(cli.exec, before.contains(&"-x"), "{seq:?}");
+            assert_eq!(cli.number, before.iter().any(|t| *t == "-n" || *t == "-nw"), "{seq:?}");
+
+            // the last -w takes a duration right after it, else the default.
+            let last_watch = before.iter().rposition(|t| is_watch(t));
+            let want = last_watch.map(|i| if before.get(i + 1) == Some(&"2s") { 2 } else { 1 });
+            assert_eq!(cli.watch, want.and_then(secs), "{seq:?}");
+
+            // the positionals are what is left, in order: a bare dash among
+            // them, and everything after the separator.
+            let mut files: Vec<&str> = Vec::new();
+            for (i, t) in before.iter().enumerate() {
+                let is_value = *t == "2s" && i > 0 && is_watch(before[i - 1]);
+                if !is_value && (*t == "-" || !t.starts_with('-')) {
+                    files.push(t);
+                }
             }
-
-            let Ok(cli) = parse_argv(&argv(&raw), false, "1000ms") else { continue };
-
-            // -x and -w are only flags before the separator.
-            assert_eq!(cli.exec, before_sep.contains(&"-x"), "{seq:?}");
-            assert_eq!(cli.watch.is_some(), before_sep.contains(&"-w"), "{seq:?}");
-
-            // bare -w takes the default; -w 2s takes 2s.
-            if let Some(i) = before_sep.iter().position(|t| *t == "-w") {
-                let want = match before_sep.get(i + 1) {
-                    Some(&"2s") => std::time::Duration::from_secs(2),
-                    _ => std::time::Duration::from_secs(1),
-                };
-                assert_eq!(cli.watch.map(|w| w.0), Some(want), "{seq:?}");
-            }
-
-            // everything after the separator is a positional, in order,
-            // and so is a bare dash wherever it stands.
-            let files: Vec<&str> = cli.files.iter().map(String::as_str).collect();
-            assert!(files.ends_with(&after_sep), "{seq:?}: files {files:?}");
-            let dashes = seq.iter().filter(|t| **t == "-").count();
-            let dashes_after_w =
-                before_sep.windows(2).filter(|w| w[0] == "-w" && w[1] == "-").count();
-            assert_eq!(
-                files.iter().filter(|f| **f == "-").count(),
-                dashes,
-                "{seq:?}: files {files:?}, {dashes_after_w} after -w"
-            );
-            // and nothing before it that is a flag ends up there.
-            for f in &files[..files.len() - after_sep.len()] {
-                assert!(!["-w", "-x", "-n"].contains(f), "{seq:?}: files {files:?}");
-            }
+            files.extend(after);
+            assert_eq!(cli.files, files, "{seq:?}");
         }
-        assert_eq!(count, 1 + 7 + 49 + 343 + 2401);
+        assert_eq!(count, 1 + 8 + 64 + 512 + 4096);
     }
 
     // --- line range parsing ---
@@ -746,23 +829,14 @@ mod tests {
 
     #[test]
     fn color_mode_parsing() {
-        assert_eq!(
-            <ColorMode as argh::FromArgValue>::from_arg_value("auto").unwrap(),
-            ColorMode::Auto
-        );
-        assert_eq!(
-            <ColorMode as argh::FromArgValue>::from_arg_value("always").unwrap(),
-            ColorMode::Always
-        );
-        assert_eq!(
-            <ColorMode as argh::FromArgValue>::from_arg_value("never").unwrap(),
-            ColorMode::Never
-        );
+        assert_eq!(ColorMode::parse("auto").unwrap(), ColorMode::Auto);
+        assert_eq!(ColorMode::parse("always").unwrap(), ColorMode::Always);
+        assert_eq!(ColorMode::parse("never").unwrap(), ColorMode::Never);
     }
 
     #[test]
     fn color_mode_invalid() {
-        assert!(<ColorMode as argh::FromArgValue>::from_arg_value("nope").is_err());
+        assert!(ColorMode::parse("nope").is_err());
     }
 
     // --- NO_COLOR / FORCE_COLOR resolution ---
@@ -820,36 +894,15 @@ mod tests {
 
     #[test]
     fn paging_mode_parsing() {
-        assert_eq!(
-            <PagingMode as argh::FromArgValue>::from_arg_value("auto").unwrap(),
-            PagingMode::Auto
-        );
-        assert_eq!(
-            <PagingMode as argh::FromArgValue>::from_arg_value("always").unwrap(),
-            PagingMode::Always
-        );
-        assert_eq!(
-            <PagingMode as argh::FromArgValue>::from_arg_value("never").unwrap(),
-            PagingMode::Never
-        );
-    }
-
-    // --- list format ---
-
-    #[test]
-    fn list_format_arg_parsing() {
-        let parse = <ListFormatArg as argh::FromArgValue>::from_arg_value;
-        assert_eq!(parse("pretty").unwrap().0, ListFormat::Pretty);
-        assert_eq!(parse("plain").unwrap().0, ListFormat::Plain);
-        assert_eq!(parse("json").unwrap().0, ListFormat::Json);
-        assert!(parse("xml").is_err());
+        assert_eq!(PagingMode::parse("auto").unwrap(), PagingMode::Auto);
+        assert_eq!(PagingMode::parse("always").unwrap(), PagingMode::Always);
+        assert_eq!(PagingMode::parse("never").unwrap(), PagingMode::Never);
     }
 
     // --- poll interval ---
 
     #[test]
     fn poll_interval_parsing() {
-        use std::time::Duration;
         let p = |s: &str| PollInterval::parse(s).map(|d| d.0);
         assert_eq!(p("250ms"), Ok(Duration::from_millis(250)));
         assert_eq!(p("2"), Ok(Duration::from_secs(2)));

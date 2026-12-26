@@ -19,8 +19,8 @@ pub enum ListFormat {
 }
 
 impl ListFormat {
-    /// Parse a format name. Used by both eat's argh-driven cli and edit's
-    /// hand-rolled parser when they expose `-L [<format>]`.
+    /// Parse a format name. Used by both personas' parsers, which each
+    /// expose `-L [<format>]`.
     pub fn parse(value: &str) -> Result<Self, String> {
         match value {
             "pretty" => Ok(ListFormat::Pretty),
