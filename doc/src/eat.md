@@ -109,7 +109,7 @@ to detect a language from, so without `-l` the output is sniffed (shebang,
 then content), and most command output lands on Plain Text.
 
 In the viewer the command runs in the background: the screen paints at once
-with an `R` status in the header (`-` once idle), keys work while it runs, and
+with a `*` status in the header until it has landed, keys work while it runs, and
 the output lands when it returns. One run at a time -- `r` while one is
 running does nothing. Quitting kills the command and its children. A command
 that prints forever never lands; `eat` promises "run to completion", not a
@@ -142,12 +142,14 @@ meaning seconds. Bare `-w` polls every second, or every
 `EAT_WATCH_INTERVAL_MS` milliseconds when that is a positive whole number. Intervals below 50 ms
 are clamped, and a command or a directory is polled no faster than every
 250 ms, since each poll is a spawn (`git status`, for a directory inside a
-repository). The header says `live 500ms` while it is on. A command slower
+repository). The header has `live 500ms [x]` while it is on, and `[ ]` while it
+is not. A command slower
 than the interval runs again one interval after it returns; polls that find
 it still running do nothing.
 
-`W` turns it on in a view opened without `-w`, polling at once and then at the
-bare `-w` interval, and off again in one that has it.
+`R` turns it on in a view opened without `-w`, polling at once and then at the
+bare `-w` interval, and off again. `eat FILE` and then `R` is the same view as
+`eat -w FILE`.
 
 Live mode needs the viewer, so `-w` errors with exit code 2 rather than
 half-working: stdout not a tty, `--plain`, `--line-range`, stdin (`-`, or no
@@ -159,10 +161,13 @@ raise an `M` (modified on disk) status in the header; the buffer moves on `r`
 alone. A command is not polled at all without `-w`: there is nothing cheap to
 ask it.
 
-The status is one letter before the key help, so it never shifts the line:
-`R` a load is running, `E` the last load failed (its note leads the header),
-`M` modified on disk, `-` nothing to say. Live, it follows the interval, as
-in `(live 1000ms, R; q exit, ...)`.
+The status is one letter between the clock and the keys, so it never shifts the
+line: `*` a load is running, `E` the last load failed (its note leads the
+header), `M` modified on disk, a space nothing to say:
+
+```
+src/main.rs @ 12:34:56 M  q quit  R live 1s [ ]  w wrap [x]  r reload  e edit
+```
 
 The reload states -- when the buffer moves, what the marker says, where the
 viewport lands -- are modelled in
@@ -185,18 +190,17 @@ vi aliases mirror `less`.
 | `Enter` | open the selected row (listings only) |
 | `j` / `k`, `Down` / `Up` | scroll a line |
 | `PageDown` / `PageUp` | scroll a page |
-| `h` / `l`, `Left` / `Right` | scroll horizontally |
+| `h` / `l`, `Left` / `Right` | scroll horizontally; in a listing, close or open the selected directory |
 | `g`, `Home` | jump to top |
 | `G`, `End` | jump to bottom |
 | `w` | toggle word wrap |
-| `W` | turn the live view on or off, see [Live mode](#live-mode) |
 | `r` | load the source again: re-read the file, re-run the command, or list the directory again |
+| `R` | turn the live view on or off, see [Live mode](#live-mode) |
 | `e` | open the file in the editor, at the line on the top row; in a listing, the selected file |
 | `Cmd+C` / `Ctrl+C` | copy the selection |
 | `Cmd+A` / `Ctrl+A` | select all |
 
-In a listing the keys that scroll up and down move the selected row instead,
-see [Browsing](#browsing).
+In a listing the keys that scroll move the selected row instead, see [Browsing](#browsing).
 
 The primary modifier is `Cmd` on macOS and `Ctrl` elsewhere, same as the
 editor -- see [Terminal Keyboard](./terminal-keyboard.md) if a chord doesn't
@@ -288,11 +292,21 @@ A listing in the viewer (`-w`, with or without `-T`) has one row selected,
 unless it is empty. It is shaded, or marked with a `<` on its right edge
 without colour. `Up`, `Down`, the paging keys, `Home` and `End` move it, and
 the listing scrolls to keep it on screen. The mouse wheel scrolls without
-moving it.
+moving it, and scrolls sideways when wrap is off.
 
+- `Right` opens the selected directory in place, its entries listed under it as
+  in a [tree](#trees), one level at a time. On one that is open it steps to the
+  first entry. `Left` closes it, and on any other row it steps to the directory
+  the row is listed under. `-T` is only what is open to begin with: nothing
+  without it, everything with it, two levels with `-T 2`.
+- `Right` also opens `.git` and ignored directories, which `-T` leaves closed. A
+  symlink to a directory only opens with `Enter`.
+- What was opened or closed stays so across reloads, and while something else is
+  open over the listing. The git column of a directory just opened is as old as
+  the last load, until the next one.
 - `Enter` opens the row as a view of its own over the listing: a file, or
   another listing for a directory. It starts out wrapped and live as the
-  listing is, so from `eat -wT` a file is watched from the start. `W` and `w`
+  listing is, so from `eat -wT` a file is watched from the start. `R` and `w`
   then apply to that view alone.
 - `Escape` or `Backspace` goes back to the listing, on the same row and at the
   same scroll. It is not polled while something is open over it, and catches up

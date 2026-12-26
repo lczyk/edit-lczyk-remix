@@ -10,14 +10,14 @@ action_options:
     max_actions: 2
   SourceVanish:
     max_actions: 2
-  PressW:
+  PressShiftR:
     max_actions: 2
 ---
 
 # eat viewer: reload / watch / exec -- a fizzbee model.
 #
 # This models the tty viewer's reload state machine: the static view
-# (`eat FILE`, `eat -x -- CMD`) and the live view (`-w`, or `W` pressed in
+# (`eat FILE`, `eat -x -- CMD`) and the live view (`-w`, or `R` pressed in
 # a static one). The cli parsing
 # is a pure function and is not modelled; see doc/src/eat.md for that.
 #
@@ -39,7 +39,7 @@ action_options:
 #   (`eat -x -- CMD`). both are read in full on every load.
 # - "buffer" is what the viewer shows.
 # - "load" = read the source, replace the buffer, keep the viewport.
-# - "live" = `-w` was given, or `W` turned it on since.
+# - "live" = `-w` was given, or `R` turned it on since.
 #
 # R1:  THE SYSTEM SHALL load the source once at startup; a command is
 #      started at startup and loaded when it returns.
@@ -71,10 +71,10 @@ action_options:
 #      finds one running leaves everything as it is.
 # R11: WHILE the source is a command and the view is not live, THE SYSTEM
 #      SHALL NOT run the command on a poll.
-# R12: WHEN the user presses `W`, THE SYSTEM SHALL turn live on or off.
-# R12b: WHEN `W` turns live on, THE SYSTEM SHALL poll at once, so that a
+# R12: WHEN the user presses `R`, THE SYSTEM SHALL turn live on or off.
+# R12b: WHEN `R` turns live on, THE SYSTEM SHALL poll at once, so that a
 #      "modified" marker never outlives the static view it belongs to.
-# R12c: WHEN `W` turns live off, THE SYSTEM SHALL leave the buffer, the
+# R12c: WHEN `R` turns live off, THE SYSTEM SHALL leave the buffer, the
 #      marker and a command in flight alone.
 #
 # Decisions the model forced, not stated in the requirements:
@@ -86,6 +86,9 @@ action_options:
 # - outside the model: a command that exits nonzero but produces output
 #   (diff, grep) is loaded, and the marker notes the exit code anyway.
 #   that is a load with a note, not an error; the invariants are unchanged.
+# - outside the model: opening or closing a directory in a listing loads it
+#   too, live or not, in place of a run in flight. it asks git nothing, so
+#   the next poll still has the git column to catch up on.
 # - a command is not a file: it has no cheap "did it change" probe, so a
 #   load is a run that takes time. a directory is a command here, listed on
 #   a thread and asking git as it goes. the run is modelled as Tick (or r)
@@ -106,7 +109,7 @@ LEN = {0: 1, 1: 5, 2: 1, 3: 3}
 BODY = 2
 
 Marker = enum('NONE', 'MODIFIED', 'ERROR')
-Act = enum('INIT', 'SOURCE_CHANGE', 'SOURCE_VANISH', 'TICK', 'PRESS_R', 'PRESS_W', 'SCROLL', 'FINISH')
+Act = enum('INIT', 'SOURCE_CHANGE', 'SOURCE_VANISH', 'TICK', 'PRESS_R', 'PRESS_SHIFT_R', 'SCROLL', 'FINISH')
 
 action Init:
     live = oneof [False, True]
@@ -118,7 +121,7 @@ action Init:
     last = Act.INIT
     loads = 0
     in_flight = False
-    w_over_modified = False        # the last act was W on a modified view
+    r_over_modified = False        # the last act was R on a modified view
     # R1: startup load, inlined because funcs cannot see globals from Init.
     # a command only starts here; Finish loads it.
     if cmd:
@@ -154,10 +157,10 @@ atomic action PressR:             # R2
     else:
         load()
 
-atomic action PressW:             # R12
-    w_over_modified = marker == Marker.MODIFIED
+atomic action PressShiftR:             # R12
+    r_over_modified = marker == Marker.MODIFIED
     live = not live
-    last = Act.PRESS_W
+    last = Act.PRESS_SHIFT_R
     if live:
         poll()                     # R12b
 
@@ -217,19 +220,19 @@ always assertion TopInsideBuffer:      # R8
 transition assertion StaticLoadsOnlyOnR(before, after):
     if after.loads == before.loads or before.live or after.last == Act.PRESS_R:
         return True
-    return after.last == Act.FINISH or (after.last == Act.PRESS_W and after.live)
+    return after.last == Act.FINISH or (after.last == Act.PRESS_SHIFT_R and after.live)
 
 transition assertion TurningLiveOffIsQuiet(before, after):   # R12c
-    if after.last != Act.PRESS_W or after.live:
+    if after.last != Act.PRESS_SHIFT_R or after.live:
         return True
     return (after.buf == before.buf and after.marker == before.marker
             and after.in_flight == before.in_flight)
 
-transition assertion WFlipsLive(before, after):   # R12
-    return after.last != Act.PRESS_W or after.live != before.live
+transition assertion ShiftRFlipsLive(before, after):   # R12
+    return after.last != Act.PRESS_SHIFT_R or after.live != before.live
 
 transition assertion TurningLiveOnPolls(before, after):   # R12b
-    if after.last != Act.PRESS_W or not after.live:
+    if after.last != Act.PRESS_SHIFT_R or not after.live:
         return True
     if after.cmd:
         return after.in_flight
@@ -253,7 +256,7 @@ always assertion LiveNeverShowsModified:
 transition assertion BufferOnlyChangesOnLoad(before, after):
     if after.buf == before.buf:
         return True
-    return after.last in [Act.PRESS_R, Act.PRESS_W, Act.TICK, Act.FINISH] and after.loads == before.loads + 1
+    return after.last in [Act.PRESS_R, Act.PRESS_SHIFT_R, Act.TICK, Act.FINISH] and after.loads == before.loads + 1
 
 transition assertion TickWhileRunningIsQuiet(before, after):   # R10
     if not before.in_flight or after.last != Act.TICK:
@@ -299,7 +302,7 @@ transition assertion NoSpuriousLoad(before, after):   # R3b
     return before.disk != before.buf or after.last == Act.PRESS_R or (before.cmd and before.loads == 0)
 
 exists assertion LiveTurnedOnOverAModifiedFile:
-    return live and last == Act.PRESS_W and w_over_modified and buf == disk
+    return live and last == Act.PRESS_SHIFT_R and r_over_modified and buf == disk
 
 always eventually assertion LiveCatchesUp:   # R9
     return not live or disk == None or buf == disk
