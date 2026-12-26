@@ -466,6 +466,7 @@ fn human_size(bytes: u64) -> String {
 /// the most notable status among its contents, so a change is charged to
 /// every row whose anchor is at or above it; an ignored path marks only
 /// the rows at or below it, so ignored files deeper down don't count.
+/// What git leaves out below an untracked directory is untracked as well.
 fn git_columns(paths: &[(String, String)], status: &[([u8; 2], String)]) -> Vec<[char; 2]> {
     fn head(p: &str) -> &str {
         p.split_once('/').map_or(p, |(h, _)| h)
@@ -480,6 +481,9 @@ fn git_columns(paths: &[(String, String)], status: &[([u8; 2], String)]) -> Vec<
     for (xy, rel) in status {
         let shown = display_status(*xy);
         if rel.is_empty() {
+            if xy == b"??" {
+                continue;
+            }
             cols.iter_mut().for_each(|c| merge(c, shown));
             continue;
         }
@@ -490,6 +494,22 @@ fn git_columns(paths: &[(String, String)], status: &[([u8; 2], String)]) -> Vec<
             let hit = if xy == b"!!" { covers(rel, full) } else { covers(anchor, rel) };
             if hit {
                 merge(&mut cols[i], shown);
+            }
+        }
+    }
+    // Last, as all git names below an untracked directory is what it
+    // ignores there.
+    let every: Vec<usize> = (0..paths.len()).collect();
+    for (_, rel) in status.iter().filter(|(xy, _)| xy == b"??") {
+        let rows = match rel.strip_suffix('/') {
+            Some(dir) => index.get(head(dir)),
+            None if rel.is_empty() => Some(&every),
+            None => None,
+        };
+        for &i in rows.into_iter().flatten() {
+            let below = rel.is_empty() || covers(rel.trim_end_matches('/'), &paths[i].1);
+            if below && cols[i] == ['-', '-'] {
+                cols[i] = display_status(*b"??");
             }
         }
     }
@@ -831,6 +851,14 @@ mod tests {
             ("src/target/x.o".to_string(), "src/target/x.o".to_string()),
         ];
         assert_eq!(git_columns(&rows, &st), [['-', '-'], ['-', 'I'], ['-', 'I']]);
+        // an untracked one is all git names, but for what it ignores inside.
+        let ignored = (*b"!!", "src/target/".to_string());
+        for untracked in ["src/", ""] {
+            let st = vec![(*b"??", untracked.to_string()), ignored.clone()];
+            assert_eq!(git_columns(&rows, &st), [['-', 'N'], ['-', 'I'], ['-', 'I']]);
+        }
+        let rows = [("src".to_string(), "src".to_string()), ("src/a".into(), "src/a".into())];
+        assert_eq!(git_columns(&rows, &[(*b"??", "src/".into())]), [['-', 'N'], ['-', 'N']]);
     }
 
     #[test]
