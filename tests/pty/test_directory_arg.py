@@ -123,8 +123,9 @@ def eat_lists_a_directory_among_files():
 def eat_on_a_tty_pages_the_listing_rather_than_opening_the_viewer():
     with tempfile.TemporaryDirectory() as tmp:
         _eat_fixture(tmp)
-        with Edit(["--eat", tmp], env={"PAGER": "cat"}) as ed:
-            expect(b"main.rs" in ed.plain, f"expected the listing, got: {ed.plain!r}")
+        # A pager that leaves its mark: each row comes out backwards.
+        with Edit(["--eat", tmp], env={"EAT_PAGER": "rev"}) as ed:
+            expect(b"sr.niam" in ed.plain, f"expected the paged listing, got: {ed.plain!r}")
             expect(b"Is a directory" not in ed.plain,
                    f"the viewer tried to read the directory: {ed.plain!r}")
             expect(b"r reload" not in ed.plain, "a static directory took the viewer")
