@@ -260,7 +260,7 @@ def a_pager_that_does_not_start_leaves_no_colour_behind():
             [EDIT_BIN, "--eat", "--paging=always", "main.rs"],
             capture_output=True,
             cwd=tmp,
-            env={**os.environ, "NO_COLOR": "1", "EAT_PAGER": "/no/such/pager"},
+            env={**os.environ, "NO_COLOR": "", "FORCE_COLOR": "", "EAT_PAGER": "/no/such/pager"},
             timeout=5,
         )
     expect(proc.stdout == b"fn main() {}\n", f"got: {proc.stdout!r}")

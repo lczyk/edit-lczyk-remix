@@ -56,6 +56,9 @@ action_options:
 # R5b: WHEN the buffer is loaded, THE SYSTEM SHALL clear the "modified" marker.
 # R6:  WHEN a load is performed, THE SYSTEM SHALL keep the viewport's top row,
 #      pulled back only as far as keeps the last row on the bottom edge.
+#      a listing keeps its selected row in place instead, if that is on
+#      screen. the selection is not modelled, so LoadKeepsViewport speaks
+#      for files and commands only.
 # R7:  IF the source is unavailable (file missing, command failed without
 #      output), THEN THE SYSTEM SHALL keep the previous buffer and show an
 #      "error" marker.
@@ -115,6 +118,7 @@ action Init:
     last = Act.INIT
     loads = 0
     in_flight = False
+    w_over_modified = False        # the last act was W on a modified view
     # R1: startup load, inlined because funcs cannot see globals from Init.
     # a command only starts here; Finish loads it.
     if cmd:
@@ -145,6 +149,7 @@ atomic action PressR:             # R2
         load()
 
 atomic action PressW:             # R12
+    w_over_modified = marker == Marker.MODIFIED
     live = not live
     last = Act.PRESS_W
     if live:
@@ -280,7 +285,7 @@ transition assertion NoSpuriousLoad(before, after):   # R3b
     return before.disk != before.buf or after.last == Act.PRESS_R or (before.cmd and before.loads == 0)
 
 exists assertion LiveTurnedOnOverAModifiedFile:
-    return live and last == Act.PRESS_W and loads == 2 and not cmd
+    return live and last == Act.PRESS_W and w_over_modified and buf == disk
 
 always eventually assertion LiveCatchesUp:   # R9
     return not live or disk == None or buf == disk
